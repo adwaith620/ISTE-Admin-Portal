@@ -6,6 +6,7 @@ import { signOutAction } from "@/app/actions/auth";
 import { ChevronDownIcon, LogOutIcon, UsersIcon } from "@/components/icons";
 import { NavDrawer } from "@/components/nav-drawer";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { ROLE_LABELS } from "@/lib/roles";
 import type { ProfileRow } from "@/lib/schemas";
 
 export function PortalHeader({ profile }: { profile: ProfileRow }) {
@@ -30,7 +31,7 @@ export function PortalHeader({ profile }: { profile: ProfileRow }) {
   }, []);
 
   const initials = profile.username.slice(0, 2).toUpperCase();
-  const roleLabel = profile.role.toUpperCase();
+  const roleLabel = ROLE_LABELS[profile.role];
 
   return (
     <header className="sticky top-0 z-20 bg-white/95 dark:bg-zinc-950/95 backdrop-blur border-b border-zinc-200 dark:border-zinc-800">

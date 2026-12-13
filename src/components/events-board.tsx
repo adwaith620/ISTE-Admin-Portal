@@ -21,6 +21,7 @@ import {
 import { NavDrawer } from "@/components/nav-drawer";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useDeleteEvent, useEvents, useUpdateEventStatus } from "@/hooks/use-events";
+import { ROLE_LABELS } from "@/lib/roles";
 import type { EventRow, EventStatus, ProfileRow } from "@/lib/schemas";
 import { SITE_CONFIG, type SiteKey } from "@/lib/site-config";
 
@@ -120,7 +121,7 @@ export function EventsBoard({
   const statusMutation = useUpdateEventStatus(site);
   const deleteMutation = useDeleteEvent(site);
 
-  const canManage = profile.role === "admin" || profile.role === "pr";
+  const canManage = profile.role === "admin" || profile.role === "pr" || profile.role === "pr-head";
 
   const [activeTab, setActiveTab] = useState<EventStatus>("ongoing");
   const [search, setSearch] = useState("");
@@ -192,7 +193,7 @@ export function EventsBoard({
   }
 
   const siteInfo = SITE_CONFIG[site];
-  const roleLabel = profile.role.toUpperCase();
+  const roleLabel = ROLE_LABELS[profile.role];
 
   return (
     <div className="relative min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">

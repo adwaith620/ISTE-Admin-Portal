@@ -4,7 +4,7 @@ import { requireRole } from "@/lib/auth";
 export const dynamic = "force-dynamic";
 
 export default async function AdminFinancePage() {
-  const profile = await requireRole(["admin", "finance"]);
+  const profile = await requireRole(["admin", "finance", "finance-head"]);
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">

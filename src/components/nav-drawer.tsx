@@ -15,6 +15,7 @@ import {
   UsersIcon,
   WalletIcon,
 } from "@/components/icons";
+import { ROLE_LABELS } from "@/lib/roles";
 import type { ProfileRow, UserRole } from "@/lib/schemas";
 
 interface NavItem {
@@ -33,6 +34,7 @@ const NAV_ITEMS: NavItem[] = [
     href: "/iste/events",
     matchPrefix: "/iste/events",
     icon: CalendarIcon,
+    allowedRoles: ["admin", "pr", "pr-head"],
   },
   {
     label: "Member Access",
@@ -48,7 +50,7 @@ const NAV_ITEMS: NavItem[] = [
     href: "/admin/finance",
     matchPrefix: "/admin/finance",
     icon: WalletIcon,
-    allowedRoles: ["admin", "finance"],
+    allowedRoles: ["admin", "finance", "finance-head"],
   },
   {
     label: "QR Updation",
@@ -56,14 +58,7 @@ const NAV_ITEMS: NavItem[] = [
     href: "/admin/qr",
     matchPrefix: "/admin/qr",
     icon: QrCodeIcon,
-    allowedRoles: ["admin", "tech"],
-  },
-  {
-    label: "Deadlines",
-    badge: "Team",
-    href: "/admin/deadlines",
-    matchPrefix: "/admin/deadlines",
-    icon: ClockIcon,
+    allowedRoles: ["admin", "tech", "tech-head"],
   },
   {
     label: "Registrations",
@@ -71,6 +66,14 @@ const NAV_ITEMS: NavItem[] = [
     href: "/admin/registrations",
     matchPrefix: "/admin/registrations",
     icon: UsersIcon,
+    allowedRoles: ["admin", "reg", "reg-head"],
+  },
+  {
+    label: "Deadlines",
+    badge: "Team",
+    href: "/admin/deadlines",
+    matchPrefix: "/admin/deadlines",
+    icon: ClockIcon,
   },
 ];
 
@@ -171,7 +174,7 @@ export function NavDrawer({ profile }: { profile: ProfileRow }) {
                   {profile.username}
                 </p>
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                  {profile.email} · {profile.role.toUpperCase()}
+                  {profile.email} · {ROLE_LABELS[profile.role]}
                 </p>
               </div>
               <form action={signOutAction}>

@@ -2,12 +2,41 @@ import { z } from "zod";
 
 export const siteSchema = z.enum(["iste", "athena"]);
 export const eventStatusSchema = z.enum(["ongoing", "upcoming", "past"]);
-export const roleSchema = z.enum(["admin", "pr", "tech", "finance", "member"]);
+
+export const USER_ROLES = [
+  "admin",
+  "pr",
+  "pr-head",
+  "tech",
+  "tech-head",
+  "finance",
+  "finance-head",
+  "reg",
+  "reg-head",
+  "pc",
+  "pc-head",
+  "sr",
+  "sr-head",
+  "design",
+  "design-head",
+  "execom",
+  "execom-head",
+  "leap-pc",
+  "leap-pc-head",
+  "doc",
+  "doc-head",
+  "operations",
+  "operations-head",
+  "member",
+] as const;
+
+export const roleSchema = z.enum(USER_ROLES);
 
 export const QR_AMOUNTS = [700, 600, 500, 400, 300] as const;
 export type QrAmount = (typeof QR_AMOUNTS)[number];
 
 export const DEADLINE_TEAMS = [
+  "Common",
   "Tech",
   "PC",
   "PR",
@@ -59,11 +88,20 @@ export const createMemberSchema = z.object({
   role: roleSchema,
 });
 
+export const deadlineChecklistItemSchema = z.object({
+  id: z.string(),
+  text: z.string().trim().min(1),
+  done: z.boolean().default(false),
+});
+
+export type DeadlineChecklistItem = z.infer<typeof deadlineChecklistItemSchema>;
+
 export const createDeadlineSchema = z.object({
   event_title: z.string().trim().min(1, "Event name is required"),
   team: deadlineTeamSchema,
   task_title: z.string().trim().min(1, "Deadline task is required"),
   due_date: z.string().trim().min(1, "Due date is required"),
+  checklist: z.array(z.string().trim().min(1)).optional().default([]),
 });
 
 export type UserRole = z.infer<typeof roleSchema>;
@@ -114,6 +152,7 @@ export interface DeadlineRow {
   task_title: string;
   due_date: string;
   status_note: string;
+  checklist: DeadlineChecklistItem[];
   updated_by: string | null;
   updated_by_name: string | null;
   created_at: string;

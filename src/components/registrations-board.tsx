@@ -16,7 +16,7 @@ export function RegistrationsBoard({
   profile: ProfileRow;
   initialSheet: RegistrationsSheet;
 }) {
-  const canEdit = profile.role === "admin" || profile.role === "pr";
+  const canEdit = profile.role === "admin" || profile.role === "reg" || profile.role === "reg-head";
   const [sheet, setSheet] = useState<RegistrationsSheet>(initialSheet);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);

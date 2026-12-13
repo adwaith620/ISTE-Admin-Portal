@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminRegistrationsPage() {
   const [profile, sheet] = await Promise.all([
-    requireRole(["admin", "pr", "tech", "finance", "member"]),
+    requireRole(["admin", "reg", "reg-head"]),
     fetchRegistrationsSheet(),
   ]);
 

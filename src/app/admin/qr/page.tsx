@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminQrPage() {
   const [profile, qrs] = await Promise.all([
-    requireRole(["admin", "tech"]),
+    requireRole(["admin", "tech", "tech-head"]),
     fetchMembershipQrs(),
   ]);
 

@@ -59,7 +59,7 @@ function isMissingColumnError(message: string): boolean {
 }
 
 export async function fetchEvents(site: SiteKey): Promise<EventRow[]> {
-  await requireRole(["admin", "pr", "tech", "finance", "member"], { redirectOnFail: false });
+  await requireRole(["admin", "pr", "pr-head"], { redirectOnFail: false });
   const supabase = await createClient();
 
   const { data, error } = await supabase
@@ -77,7 +77,7 @@ export async function updateEventStatus(
   site: SiteKey,
   status: EventStatus,
 ): Promise<EventRow> {
-  const profile = await requireRole(["admin", "pr"], { redirectOnFail: false });
+  const profile = await requireRole(["admin", "pr", "pr-head"], { redirectOnFail: false });
   const supabase = await createClient();
 
   const { data, error } = await supabase
@@ -96,7 +96,7 @@ export async function saveEvent(
   input: EventFormValues,
   removedPosterPaths?: string[],
 ): Promise<EventRow> {
-  const profile = await requireRole(["admin", "pr"], { redirectOnFail: false });
+  const profile = await requireRole(["admin", "pr", "pr-head"], { redirectOnFail: false });
   const parsed = eventFormSchema.parse(input);
   const supabase = await createClient();
 
@@ -188,7 +188,7 @@ export async function saveEvent(
 }
 
 export async function deleteEvent(id: string, site: SiteKey): Promise<void> {
-  await requireRole(["admin", "pr"], { redirectOnFail: false });
+  await requireRole(["admin", "pr", "pr-head"], { redirectOnFail: false });
   const supabase = await createClient();
 
   const { data: existing } = await supabase

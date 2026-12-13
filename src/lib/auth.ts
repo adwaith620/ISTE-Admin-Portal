@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { redirect } from "next/navigation";
+import { getDefaultHomePath } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
 import type { ProfileRow, UserRole } from "@/lib/schemas";
 
@@ -31,7 +32,7 @@ export async function requireRole(
   }
 
   if (!allowedRoles.includes(profile.role)) {
-    if (options.redirectOnFail) redirect("/");
+    if (options.redirectOnFail) redirect(getDefaultHomePath(profile.role));
     throw new Error("Forbidden: insufficient permissions.");
   }
 

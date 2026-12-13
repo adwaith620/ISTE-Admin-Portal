@@ -9,13 +9,41 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   username text unique not null,
   email text unique not null,
-  role text not null check (role in ('admin', 'pr', 'tech', 'finance', 'member')) default 'pr',
+  role text not null check (role in (
+    'admin',
+    'pr', 'pr-head',
+    'tech', 'tech-head',
+    'finance', 'finance-head',
+    'reg', 'reg-head',
+    'pc', 'pc-head',
+    'sr', 'sr-head',
+    'design', 'design-head',
+    'execom', 'execom-head',
+    'leap-pc', 'leap-pc-head',
+    'doc', 'doc-head',
+    'operations', 'operations-head',
+    'member'
+  )) default 'pr',
   created_at timestamptz not null default now()
 );
 
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles
-  add constraint profiles_role_check check (role in ('admin', 'pr', 'tech', 'finance', 'member'));
+  add constraint profiles_role_check check (role in (
+    'admin',
+    'pr', 'pr-head',
+    'tech', 'tech-head',
+    'finance', 'finance-head',
+    'reg', 'reg-head',
+    'pc', 'pc-head',
+    'sr', 'sr-head',
+    'design', 'design-head',
+    'execom', 'execom-head',
+    'leap-pc', 'leap-pc-head',
+    'doc', 'doc-head',
+    'operations', 'operations-head',
+    'member'
+  ));
 
 -- 2. Events Table
 create table if not exists public.events (
@@ -92,17 +120,21 @@ create table if not exists public.event_deadlines (
   id uuid primary key default gen_random_uuid(),
   event_title text not null,
   team text not null check (team in (
-    'Tech', 'PC', 'PR', 'SR', 'Finance', 'Design',
+    'Common', 'Tech', 'PC', 'PR', 'SR', 'Finance', 'Design',
     'Execom Members', 'Registration', 'Leap PC', 'Doc', 'Operations'
   )),
   task_title text not null,
   due_date text not null,
   status_note text not null default '',
+  checklist jsonb not null default '[]'::jsonb,
   updated_by uuid references public.profiles(id) on delete set null,
   updated_by_name text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.event_deadlines
+  add column if not exists checklist jsonb not null default '[]'::jsonb;
 
 drop trigger if exists trg_event_deadlines_updated_at on public.event_deadlines;
 create trigger trg_event_deadlines_updated_at

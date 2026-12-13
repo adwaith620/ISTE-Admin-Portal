@@ -1,10 +1,16 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { createDeadline, deleteDeadline, updateDeadlineStatus } from "@/app/actions/deadlines";
+import {
+  createDeadline,
+  deleteDeadline,
+  toggleDeadlineChecklistItem,
+  updateDeadlineStatus,
+} from "@/app/actions/deadlines";
 import { CalendarDateInput } from "@/components/date-time-picker";
-import { TrashIcon } from "@/components/icons";
+import { PlusIcon, TrashIcon } from "@/components/icons";
 import { PortalHeader } from "@/components/portal-header";
+import { canAssignDeadlines, getRoleTeam, isHeadRole } from "@/lib/roles";
 import {
   createDeadlineSchema,
   DEADLINE_TEAMS,
@@ -23,7 +29,6 @@ function getDeadlineMeter(createdAt: string, dueDateStr: string): {
     return { pct: 10, overdue: false, label: dueDateStr };
   }
 
-  // End of due date
   const dueEnd = new Date(
     parsedDue.getFullYear(),
     parsedDue.getMonth(),
@@ -64,14 +69,21 @@ export function DeadlinesManager({
   initialDeadlines: DeadlineRow[];
 }) {
   const isAdmin = profile.role === "admin";
+  const isHead = isHeadRole(profile.role);
+  const canCreate = canAssignDeadlines(profile.role);
+  const myTeam = getRoleTeam(profile.role);
+
   const [deadlines, setDeadlines] = useState<DeadlineRow[]>(initialDeadlines);
   const [teamFilter, setTeamFilter] = useState<string>("all");
 
-  // Admin add form
+  // Add deadline form
   const [eventTitle, setEventTitle] = useState("");
-  const [team, setTeam] = useState<DeadlineTeam>("Tech");
+  const [team, setTeam] = useState<DeadlineTeam>(() =>
+    isHead && myTeam ? myTeam : "Tech",
+  );
   const [taskTitle, setTaskTitle] = useState("");
   const [dueDate, setDueDate] = useState("");
+  const [checklistInputs, setChecklistInputs] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
   // Member status drafts
@@ -88,11 +100,15 @@ export function DeadlinesManager({
     e.preventDefault();
     setError(null);
 
+    const targetTeam = isHead && myTeam ? myTeam : team;
+    const cleanedChecklist = checklistInputs.map((s) => s.trim()).filter(Boolean);
+
     const parsed = createDeadlineSchema.safeParse({
       event_title: eventTitle,
-      team,
+      team: targetTeam,
       task_title: taskTitle,
       due_date: dueDate,
+      checklist: cleanedChecklist,
     });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? "Please fill all deadline fields.");
@@ -106,6 +122,7 @@ export function DeadlinesManager({
       setEventTitle("");
       setTaskTitle("");
       setDueDate("");
+      setChecklistInputs([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add deadline.");
     } finally {
@@ -127,6 +144,27 @@ export function DeadlinesManager({
     }
   }
 
+  async function handleToggleCheck(deadlineId: string, itemId: string, done: boolean) {
+    setError(null);
+    // Optimistic update
+    setDeadlines((prev) =>
+      prev.map((d) =>
+        d.id === deadlineId
+          ? {
+              ...d,
+              checklist: d.checklist.map((c) => (c.id === itemId ? { ...c, done } : c)),
+            }
+          : d,
+      ),
+    );
+    try {
+      const updated = await toggleDeadlineChecklistItem(deadlineId, itemId, done);
+      setDeadlines((prev) => prev.map((d) => (d.id === deadlineId ? updated : d)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update checkbox.");
+    }
+  }
+
   async function handleDelete(id: string) {
     if (!window.confirm("Delete this deadline?")) return;
     setError(null);
@@ -138,12 +176,16 @@ export function DeadlinesManager({
     }
   }
 
+  const filterOptions = isAdmin
+    ? DEADLINE_TEAMS
+    : (["Common", ...(myTeam ? [myTeam] : [])] as DeadlineTeam[]);
+
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">
       <PortalHeader profile={profile} />
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className={`${isAdmin ? "lg:col-span-8" : "lg:col-span-12"} flex flex-col gap-4`}>
+        <div className={`${canCreate ? "lg:col-span-8" : "lg:col-span-12"} flex flex-col gap-4`}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
@@ -151,8 +193,10 @@ export function DeadlinesManager({
               </h1>
               <p className="text-sm text-zinc-500 dark:text-zinc-400">
                 {isAdmin
-                  ? "Assign event deadlines per team and track member status updates."
-                  : "View assigned deadlines and update your team status."}
+                  ? "Assign event deadlines to any team or Common, and track progress."
+                  : isHead && myTeam
+                    ? `Assign deadlines for ${myTeam} and update status on ${myTeam} & Common tasks.`
+                    : `View ${myTeam ?? "Common"} & Common deadlines and update your progress.`}
               </p>
             </div>
 
@@ -162,8 +206,8 @@ export function DeadlinesManager({
               onChange={(e) => setTeamFilter(e.target.value)}
               className="h-9 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-3 text-xs font-medium text-zinc-900 dark:text-zinc-100"
             >
-              <option value="all">All Teams</option>
-              {DEADLINE_TEAMS.map((t) => (
+              <option value="all">All Visible</option>
+              {filterOptions.map((t) => (
                 <option key={t} value={t}>
                   {t}
                 </option>
@@ -187,6 +231,8 @@ export function DeadlinesManager({
                 const currentValue = drafts[item.id] ?? item.status_note;
                 const isDirty = currentValue !== item.status_note;
                 const meter = getDeadlineMeter(item.created_at, item.due_date);
+                const canDeleteItem =
+                  isAdmin || (isHead && myTeam !== null && item.team === myTeam);
 
                 return (
                   <article
@@ -196,7 +242,13 @@ export function DeadlinesManager({
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex flex-col gap-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-2 py-0.5 text-[11px] font-medium">
+                          <span
+                            className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                              item.team === "Common"
+                                ? "bg-indigo-600 text-white"
+                                : "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                            }`}
+                          >
                             {item.team}
                           </span>
                           <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
@@ -212,7 +264,7 @@ export function DeadlinesManager({
                         <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
                           Due {item.due_date}
                         </span>
-                        {isAdmin && (
+                        {canDeleteItem && (
                           <button
                             type="button"
                             onClick={() => handleDelete(item.id)}
@@ -242,6 +294,35 @@ export function DeadlinesManager({
                         />
                       </div>
                     </div>
+
+                    {/* Optional Checklist */}
+                    {item.checklist && item.checklist.length > 0 && (
+                      <ul className="flex flex-col gap-1.5 pt-1 border-t border-zinc-100 dark:border-zinc-800">
+                        {item.checklist.map((chk) => (
+                          <li key={chk.id} className="flex items-center gap-2">
+                            <input
+                              id={`chk-${chk.id}`}
+                              type="checkbox"
+                              checked={chk.done}
+                              onChange={(e) =>
+                                handleToggleCheck(item.id, chk.id, e.target.checked)
+                              }
+                              className="w-4 h-4 rounded border-zinc-300 dark:border-zinc-700 accent-zinc-900 dark:accent-zinc-100 cursor-pointer"
+                            />
+                            <label
+                              htmlFor={`chk-${chk.id}`}
+                              className={`text-xs cursor-pointer select-none ${
+                                chk.done
+                                  ? "line-through text-zinc-400 dark:text-zinc-500"
+                                  : "text-zinc-700 dark:text-zinc-200"
+                              }`}
+                            >
+                              {chk.text}
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
 
                     <div className="flex items-center gap-2">
                       <input
@@ -275,7 +356,7 @@ export function DeadlinesManager({
           )}
         </div>
 
-        {isAdmin && (
+        {canCreate && (
           <aside className="lg:col-span-4 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
             <header className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">
               <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
@@ -303,18 +384,28 @@ export function DeadlinesManager({
                 <label htmlFor="dl-team" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
                   Team
                 </label>
-                <select
-                  id="dl-team"
-                  value={team}
-                  onChange={(e) => setTeam(e.target.value as DeadlineTeam)}
-                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
-                >
-                  {DEADLINE_TEAMS.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
+                {isHead && myTeam ? (
+                  <input
+                    id="dl-team"
+                    type="text"
+                    readOnly
+                    value={myTeam}
+                    className="w-full h-9 rounded-md bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 px-3 text-sm font-medium text-zinc-700 dark:text-zinc-200"
+                  />
+                ) : (
+                  <select
+                    id="dl-team"
+                    value={team}
+                    onChange={(e) => setTeam(e.target.value as DeadlineTeam)}
+                    className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  >
+                    {DEADLINE_TEAMS.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -342,6 +433,53 @@ export function DeadlinesManager({
                   onChange={setDueDate}
                   placeholder="Pick due date"
                 />
+              </div>
+
+              {/* Optional Checkboxes */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    Checkboxes <span className="text-zinc-400 font-normal">(optional)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setChecklistInputs((prev) => [...prev, ""])}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100"
+                  >
+                    <PlusIcon className="w-3.5 h-3.5" />
+                    <span>Add item</span>
+                  </button>
+                </div>
+
+                {checklistInputs.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    {checklistInputs.map((val, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={val}
+                          onChange={(e) =>
+                            setChecklistInputs((prev) =>
+                              prev.map((item, i) => (i === idx ? e.target.value : item)),
+                            )
+                          }
+                          placeholder={`Checklist item ${idx + 1}`}
+                          className="flex-1 h-8 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-2.5 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setChecklistInputs((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="Remove checklist item"
+                          className="w-8 h-8 rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-400 hover:text-red-600 inline-flex items-center justify-center"
+                        >
+                          <TrashIcon className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <button

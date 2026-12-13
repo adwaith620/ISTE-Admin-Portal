@@ -33,7 +33,7 @@ const DEFAULT_SHEET: RegistrationsSheet = {
 };
 
 export async function fetchRegistrationsSheet(): Promise<RegistrationsSheet> {
-  await requireRole(["admin", "pr", "tech", "finance", "member"], { redirectOnFail: false });
+  await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
   const admin = createAdminClient();
   const { data, error } = await admin.storage
     .from("event-posters")
@@ -54,7 +54,7 @@ export async function fetchRegistrationsSheet(): Promise<RegistrationsSheet> {
 export async function saveRegistrationsSheet(
   sheet: RegistrationsSheet,
 ): Promise<RegistrationsSheet> {
-  await requireRole(["admin", "pr"], { redirectOnFail: false });
+  await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
   const admin = createAdminClient();
 
   const sanitized: RegistrationsSheet = {

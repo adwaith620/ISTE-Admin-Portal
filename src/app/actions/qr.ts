@@ -60,7 +60,7 @@ async function writeFallbackQrs(rows: MembershipQrRow[]): Promise<void> {
 }
 
 export async function fetchMembershipQrs(): Promise<MembershipQrRow[]> {
-  await requireRole(["admin", "tech", "finance"], { redirectOnFail: false });
+  await requireRole(["admin", "tech", "tech-head"], { redirectOnFail: false });
   const supabase = await createClient();
 
   const { data, error } = await supabase
@@ -100,7 +100,7 @@ export async function pushMembershipQrChanges(
     oldImagePath?: string | null;
   }[],
 ): Promise<MembershipQrRow[]> {
-  const profile = await requireRole(["admin", "tech"], { redirectOnFail: false });
+  const profile = await requireRole(["admin", "tech", "tech-head"], { redirectOnFail: false });
   const supabase = await createClient();
 
   let usedFallback = false;

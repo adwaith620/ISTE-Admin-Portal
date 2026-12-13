@@ -6,7 +6,8 @@ import { createTeamMember, deleteTeamMember, updateMemberRole } from "@/app/acti
 import { ArrowLeftIcon, CloseIcon } from "@/components/icons";
 import { NavDrawer } from "@/components/nav-drawer";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { createMemberSchema, type ProfileRow, type UserRole } from "@/lib/schemas";
+import { ROLE_LABELS } from "@/lib/roles";
+import { createMemberSchema, USER_ROLES, type ProfileRow, type UserRole } from "@/lib/schemas";
 
 function generatePassword(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$";
@@ -153,11 +154,11 @@ export function TeamManager({
           onChange={(e) => setRole(e.target.value as UserRole)}
           className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
         >
-          <option value="pr">PR</option>
-          <option value="tech">Tech</option>
-          <option value="finance">Finance</option>
-          <option value="member">Member</option>
-          <option value="admin">Admin</option>
+          {USER_ROLES.map((r) => (
+            <option key={r} value={r}>
+              {ROLE_LABELS[r]}
+            </option>
+          ))}
         </select>
       </div>
 
@@ -263,11 +264,11 @@ export function TeamManager({
                             onBlur={() => setEditingId(null)}
                             className="h-7 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 text-xs font-medium"
                           >
-                            <option value="admin">Admin</option>
-                            <option value="pr">PR</option>
-                            <option value="tech">Tech</option>
-                            <option value="finance">Finance</option>
-                            <option value="member">Member</option>
+                            {USER_ROLES.map((r) => (
+                              <option key={r} value={r}>
+                                {ROLE_LABELS[r]}
+                              </option>
+                            ))}
                           </select>
                         ) : (
                           <span
@@ -277,7 +278,7 @@ export function TeamManager({
                                 : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
                             }`}
                           >
-                            {member.role.toUpperCase()}
+                            {ROLE_LABELS[member.role]}
                           </span>
                         )}
                       </td>
@@ -329,18 +330,23 @@ export function TeamManager({
                           : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
                       }`}
                     >
-                      {member.role.toUpperCase()}
+                      {ROLE_LABELS[member.role]}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleRoleChange(member.id, member.role === "admin" ? "pr" : "admin")}
-                      className="h-9 inline-flex items-center justify-center rounded-md bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 px-3 text-xs font-medium"
+                    <select
+                      aria-label={`Role for ${member.username}`}
+                      value={member.role}
+                      onChange={(e) => handleRoleChange(member.id, e.target.value as UserRole)}
+                      className="h-9 rounded-md bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 px-2.5 text-xs font-medium"
                     >
-                      Switch to {member.role === "admin" ? "PR" : "Admin"}
-                    </button>
+                      {USER_ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {ROLE_LABELS[r]}
+                        </option>
+                      ))}
+                    </select>
                     {!isSelf && (
                       <button
                         type="button"

@@ -47,7 +47,7 @@ alter table public.profiles
 create table if not exists public.events (
   id uuid primary key default gen_random_uuid(),
   site text not null check (site in ('iste', 'athena')),
-  status text not null check (status in ('ongoing', 'upcoming', 'past')),
+  status text not null check (status in ('ongoing', 'latest', 'upcoming', 'past')),
   title text not null,
   description text,
   event_date text,
@@ -69,6 +69,9 @@ alter table public.events
   add column if not exists program_coordinators jsonb not null default '[]'::jsonb;
 alter table public.events
   add column if not exists registration_open boolean not null default false;
+alter table public.events drop constraint if exists events_status_check;
+alter table public.events
+  add constraint events_status_check check (status in ('ongoing', 'latest', 'upcoming', 'past'));
 
 create index if not exists idx_events_site_status on public.events (site, status, created_at desc);
 

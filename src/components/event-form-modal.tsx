@@ -503,6 +503,7 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
                   className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
                 >
                   <option value="ongoing">Ongoing</option>
+                  <option value="latest">Latest</option>
                   <option value="upcoming">Upcoming</option>
                   <option value="past">Past</option>
                 </select>

@@ -32,12 +32,14 @@ const EventFormModal = dynamic(
 
 const STATUS_TABS: { key: EventStatus; label: string; shortLabel: string }[] = [
   { key: "ongoing", label: "Ongoing", shortLabel: "Ongoing" },
+  { key: "latest", label: "Latest", shortLabel: "Latest" },
   { key: "upcoming", label: "Upcoming", shortLabel: "Upcoming" },
   { key: "past", label: "Past", shortLabel: "Past" },
 ];
 
 const STATUS_DOT: Record<EventStatus, string> = {
   ongoing: "bg-emerald-500",
+  latest: "bg-sky-500",
   upcoming: "bg-amber-500",
   past: "bg-zinc-400",
 };
@@ -151,6 +153,7 @@ export function EventsBoard({
   const counts = useMemo(
     () => ({
       ongoing: events.filter((e) => e.status === "ongoing").length,
+      latest: events.filter((e) => e.status === "latest").length,
       upcoming: events.filter((e) => e.status === "upcoming").length,
       past: events.filter((e) => e.status === "past").length,
     }),

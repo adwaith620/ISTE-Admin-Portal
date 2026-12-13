@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const siteSchema = z.enum(["iste", "athena"]);
-export const eventStatusSchema = z.enum(["ongoing", "upcoming", "past"]);
+export const eventStatusSchema = z.enum(["ongoing", "latest", "upcoming", "past"]);
 
 export const USER_ROLES = [
   "admin",

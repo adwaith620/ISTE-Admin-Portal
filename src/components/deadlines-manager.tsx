@@ -13,6 +13,49 @@ import {
   type ProfileRow,
 } from "@/lib/schemas";
 
+function getDeadlineMeter(createdAt: string, dueDateStr: string): {
+  pct: number;
+  overdue: boolean;
+  label: string;
+} {
+  const parsedDue = new Date(dueDateStr);
+  if (Number.isNaN(parsedDue.getTime())) {
+    return { pct: 10, overdue: false, label: dueDateStr };
+  }
+
+  // End of due date
+  const dueEnd = new Date(
+    parsedDue.getFullYear(),
+    parsedDue.getMonth(),
+    parsedDue.getDate(),
+    23,
+    59,
+    59,
+    999,
+  ).getTime();
+  const now = Date.now();
+
+  if (now > dueEnd) {
+    const overdueDays = Math.max(1, Math.ceil((now - dueEnd) / 86_400_000));
+    return {
+      pct: 100,
+      overdue: true,
+      label: `Overdue by ${overdueDays}d`,
+    };
+  }
+
+  const createdMs = new Date(createdAt).getTime();
+  const startMs = Number.isNaN(createdMs) ? dueEnd - 7 * 86_400_000 : createdMs;
+  const total = Math.max(dueEnd - startMs, 86_400_000);
+  const elapsed = Math.max(0, now - startMs);
+  const pct = Math.min(100, Math.max(8, Math.round((elapsed / total) * 100)));
+
+  const daysLeft = Math.floor((dueEnd - now) / 86_400_000);
+  const label = daysLeft === 0 ? "Due today" : `${daysLeft}d left`;
+
+  return { pct, overdue: false, label };
+}
+
 export function DeadlinesManager({
   profile,
   initialDeadlines,
@@ -143,6 +186,8 @@ export function DeadlinesManager({
               {filtered.map((item) => {
                 const currentValue = drafts[item.id] ?? item.status_note;
                 const isDirty = currentValue !== item.status_note;
+                const meter = getDeadlineMeter(item.created_at, item.due_date);
+
                 return (
                   <article
                     key={item.id}
@@ -177,6 +222,24 @@ export function DeadlinesManager({
                             <TrashIcon className="w-3.5 h-3.5" />
                           </button>
                         )}
+                      </div>
+                    </div>
+
+                    {/* Deadline Meter */}
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-[11px] font-medium">
+                        <span className={meter.overdue ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}>
+                          {meter.label}
+                        </span>
+                        <span className="text-zinc-400 tabular-nums">{meter.pct}%</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+                        <div
+                          style={{ width: `${meter.pct}%` }}
+                          className={`h-full rounded-full transition-all ${
+                            meter.overdue ? "bg-red-500" : "bg-emerald-500"
+                          }`}
+                        />
                       </div>
                     </div>
 

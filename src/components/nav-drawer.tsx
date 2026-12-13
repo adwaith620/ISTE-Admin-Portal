@@ -65,6 +65,13 @@ const NAV_ITEMS: NavItem[] = [
     matchPrefix: "/admin/deadlines",
     icon: ClockIcon,
   },
+  {
+    label: "Registrations",
+    badge: "Reg",
+    href: "/admin/registrations",
+    matchPrefix: "/admin/registrations",
+    icon: UsersIcon,
+  },
 ];
 
 export function NavDrawer({ profile }: { profile: ProfileRow }) {

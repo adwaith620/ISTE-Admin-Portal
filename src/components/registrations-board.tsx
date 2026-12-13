@@ -1,0 +1,202 @@
+"use client";
+
+import { useState } from "react";
+import {
+  saveRegistrationsSheet,
+  type RegistrationDeptRow,
+  type RegistrationsSheet,
+} from "@/app/actions/registrations";
+import { PortalHeader } from "@/components/portal-header";
+import type { ProfileRow } from "@/lib/schemas";
+
+export function RegistrationsBoard({
+  profile,
+  initialSheet,
+}: {
+  profile: ProfileRow;
+  initialSheet: RegistrationsSheet;
+}) {
+  const canEdit = profile.role === "admin" || profile.role === "pr";
+  const [sheet, setSheet] = useState<RegistrationsSheet>(initialSheet);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const totals = sheet.rows.reduce(
+    (acc, r) => ({
+      year1: acc.year1 + r.year1,
+      year2: acc.year2 + r.year2,
+      year3: acc.year3 + r.year3,
+      count: acc.count + r.year1 + r.year2 + r.year3,
+    }),
+    { year1: 0, year2: 0, year3: 0, count: 0 },
+  );
+
+  function updateCell(index: number, field: keyof Omit<RegistrationDeptRow, "department">, val: string) {
+    const num = Math.max(0, parseInt(val || "0", 10) || 0);
+    setSheet((prev) => ({
+      ...prev,
+      rows: prev.rows.map((r, i) => (i === index ? { ...r, [field]: num } : r)),
+    }));
+  }
+
+  async function handleSave() {
+    setError(null);
+    setSaving(true);
+    try {
+      const saved = await saveRegistrationsSheet(sheet);
+      setSheet(saved);
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save registrations.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">
+      <PortalHeader profile={profile} />
+
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col gap-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+              Registrations
+            </h1>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              Department-wise and year-wise registration counts.
+            </p>
+          </div>
+
+          {canEdit && (
+            <div className="flex items-center gap-2">
+              {editing ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSheet(initialSheet);
+                      setEditing(false);
+                    }}
+                    className="h-9 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-200"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleSave}
+                    className="h-9 px-4 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium hover:opacity-90 disabled:opacity-50"
+                  >
+                    {saving ? "Saving..." : "Save counts"}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  className="h-9 px-3.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                >
+                  Edit counts
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {error && (
+          <div className="rounded-md bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-3 py-2 text-xs font-medium">
+            {error}
+          </div>
+        )}
+
+        <section className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+          <div className="px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 flex items-center justify-center">
+            {editing ? (
+              <input
+                type="text"
+                aria-label="Report date"
+                value={sheet.reportDate}
+                onChange={(e) => setSheet((prev) => ({ ...prev, reportDate: e.target.value }))}
+                className="h-7 w-32 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100"
+              />
+            ) : (
+              <span className="text-xs font-semibold tracking-wide tabular-nums text-zinc-900 dark:text-zinc-100">
+                {sheet.reportDate}
+              </span>
+            )}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-800/60">
+                  <th scope="col" className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
+                    Department
+                  </th>
+                  <th scope="col" className="px-5 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                    1st year
+                  </th>
+                  <th scope="col" className="px-5 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                    2nd year
+                  </th>
+                  <th scope="col" className="px-5 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                    3rd year
+                  </th>
+                  <th scope="col" className="px-5 py-2.5 text-right text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    count
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                {sheet.rows.map((row, idx) => {
+                  const rowTotal = row.year1 + row.year2 + row.year3;
+                  return (
+                    <tr
+                      key={row.department}
+                      className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
+                    >
+                      <td className="px-5 py-2.5 text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                        {row.department}
+                      </td>
+                      {(["year1", "year2", "year3"] as const).map((field) => (
+                        <td key={field} className="px-5 py-2.5 text-right text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
+                          {editing ? (
+                            <input
+                              type="number"
+                              min={0}
+                              value={row[field]}
+                              onChange={(e) => updateCell(idx, field, e.target.value)}
+                              className="w-16 h-7 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 text-right text-xs tabular-nums"
+                            />
+                          ) : row[field] > 0 ? (
+                            row[field]
+                          ) : (
+                            <span className="text-zinc-300 dark:text-zinc-700">—</span>
+                          )}
+                        </td>
+                      ))}
+                      <td className="px-5 py-2.5 text-right text-sm font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
+                        {rowTotal > 0 ? rowTotal : <span className="text-zinc-300 dark:text-zinc-700">—</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950/60 font-semibold text-sm text-zinc-900 dark:text-zinc-100 tabular-nums">
+                  <td className="px-5 py-3">Total count</td>
+                  <td className="px-5 py-3 text-right">{totals.year1}</td>
+                  <td className="px-5 py-3 text-right">{totals.year2}</td>
+                  <td className="px-5 py-3 text-right">{totals.year3}</td>
+                  <td className="px-5 py-3 text-right">{totals.count}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

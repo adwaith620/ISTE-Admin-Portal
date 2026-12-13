@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { sendPasswordResetEmail } from "@/lib/mailer";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 
 async function resolveEmail(identifier: string): Promise<string | null> {
@@ -39,11 +40,48 @@ export async function sendPasswordReset(identifier: string, origin: string) {
     return { error: "No account found for that username or email." };
   }
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${origin}/auth/callback?next=/login`,
-  });
+  try {
+    const admin = createAdminClient();
+    const { data, error } = await admin.auth.admin.generateLink({
+      type: "recovery",
+      email,
+      options: {
+        redirectTo: `${origin}/auth/callback?next=/reset-password`,
+      },
+    });
 
+    if (error || !data?.properties?.hashed_token) {
+      return { error: error?.message ?? "Failed to generate reset link." };
+    }
+
+    const resetUrl = `${origin}/auth/callback?token_hash=${encodeURIComponent(
+      data.properties.hashed_token,
+    )}&type=recovery&next=/reset-password`;
+
+    await sendPasswordResetEmail(email, resetUrl);
+    return { error: null };
+  } catch (err) {
+    return {
+      error: err instanceof Error ? err.message : "Failed to send reset email.",
+    };
+  }
+}
+
+export async function updatePasswordAction(newPassword: string) {
+  if (!newPassword || newPassword.length < 6) {
+    return { error: "Password must be at least 6 characters." };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { error: "Your reset session has expired. Please request a new reset link." };
+  }
+
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
   if (error) {
     return { error: error.message };
   }

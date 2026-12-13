@@ -22,6 +22,19 @@ export function RegistrationsBoard({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [dateDay = "12", dateMonth = "12", dateYear = "2026"] = sheet.reportDate.split("/");
+
+  function updateReportDate(part: "day" | "month" | "year", val: string) {
+    const clean = val.replace(/\D/g, "");
+    const nextDay = part === "day" ? clean.slice(0, 2) : dateDay;
+    const nextMonth = part === "month" ? clean.slice(0, 2) : dateMonth;
+    const nextYear = part === "year" ? clean.slice(0, 4) : dateYear;
+    setSheet((prev) => ({
+      ...prev,
+      reportDate: `${nextDay}/${nextMonth}/${nextYear}`,
+    }));
+  }
+
   const totals = sheet.rows.reduce(
     (acc, r) => ({
       year1: acc.year1 + r.year1,
@@ -114,13 +127,40 @@ export function RegistrationsBoard({
         <section className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
           <div className="px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 flex items-center justify-center">
             {editing ? (
-              <input
-                type="text"
-                aria-label="Report date"
-                value={sheet.reportDate}
-                onChange={(e) => setSheet((prev) => ({ ...prev, reportDate: e.target.value }))}
-                className="h-7 w-32 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100"
-              />
+              <div className="flex items-center gap-1.5" aria-label="Report date">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={2}
+                  aria-label="Day"
+                  placeholder="DD"
+                  value={dateDay}
+                  onChange={(e) => updateReportDate("day", e.target.value)}
+                  className="h-7 w-10 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                />
+                <span className="text-zinc-400 text-xs font-semibold">/</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={2}
+                  aria-label="Month"
+                  placeholder="MM"
+                  value={dateMonth}
+                  onChange={(e) => updateReportDate("month", e.target.value)}
+                  className="h-7 w-10 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                />
+                <span className="text-zinc-400 text-xs font-semibold">/</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  aria-label="Year"
+                  placeholder="YYYY"
+                  value={dateYear}
+                  onChange={(e) => updateReportDate("year", e.target.value)}
+                  className="h-7 w-14 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                />
+              </div>
             ) : (
               <span className="text-xs font-semibold tracking-wide tabular-nums text-zinc-900 dark:text-zinc-100">
                 {sheet.reportDate}

@@ -5,12 +5,13 @@ import {
   addAthenaRegEvent,
   deleteAthenaRegEvent,
   saveRegistrationsSheet,
+  syncIsteRegistrationsFromMembership,
   updateAthenaRegCount,
   type AthenaEventRegRow,
   type RegistrationDeptRow,
   type RegistrationsSheet,
 } from "@/app/actions/registrations";
-import { PlusIcon, TrashIcon } from "@/components/icons";
+import { PlusIcon, SwapIcon, TrashIcon } from "@/components/icons";
 import { PortalHeader } from "@/components/portal-header";
 import type { ProfileRow } from "@/lib/schemas";
 
@@ -33,6 +34,8 @@ export function RegistrationsBoard({
   const [sheet, setSheet] = useState<RegistrationsSheet>(initialSheet);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   // Athena event counts state
   const [athenaEvents, setAthenaEvents] = useState<AthenaEventRegRow[]>(initialAthenaEvents);
@@ -61,9 +64,10 @@ export function RegistrationsBoard({
       year1: acc.year1 + r.year1,
       year2: acc.year2 + r.year2,
       year3: acc.year3 + r.year3,
-      count: acc.count + r.year1 + r.year2 + r.year3,
+      year4: acc.year4 + (r.year4 ?? 0),
+      count: acc.count + r.year1 + r.year2 + r.year3 + (r.year4 ?? 0),
     }),
-    { year1: 0, year2: 0, year3: 0, count: 0 },
+    { year1: 0, year2: 0, year3: 0, year4: 0, count: 0 },
   );
 
   const athenaTotal = athenaEvents.reduce((sum, ev) => sum + ev.count, 0);
@@ -78,6 +82,7 @@ export function RegistrationsBoard({
 
   async function handleSaveIste() {
     setError(null);
+    setSyncMessage(null);
     setSaving(true);
     try {
       const saved = await saveRegistrationsSheet(sheet);
@@ -88,6 +93,23 @@ export function RegistrationsBoard({
       setError(err instanceof Error ? err.message : "Failed to save registrations.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSyncFromMembership() {
+    setError(null);
+    setSyncMessage(null);
+    setSyncing(true);
+    try {
+      const { sheet: syncedSheet, syncedCount } = await syncIsteRegistrationsFromMembership();
+      setSavedSheet(syncedSheet);
+      setSheet(syncedSheet);
+      setEditing(false);
+      setSyncMessage(`Synced ${syncedCount} member records from membership backend.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to sync from membership backend.");
+    } finally {
+      setSyncing(false);
     }
   }
 
@@ -186,10 +208,16 @@ export function RegistrationsBoard({
           </div>
         )}
 
+        {syncMessage && (
+          <div className="rounded-md bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 px-3 py-2 text-xs font-medium">
+            {syncMessage}
+          </div>
+        )}
+
         {activeTab === "iste" ? (
           <section className="flex flex-col gap-3">
             {canEdit && (
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-2">
                 {editing ? (
                   <>
                     <button
@@ -212,13 +240,24 @@ export function RegistrationsBoard({
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setEditing(true)}
-                    className="h-9 px-3.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                  >
-                    Edit counts
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={handleSyncFromMembership}
+                      className="h-9 px-3.5 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 disabled:opacity-50"
+                    >
+                      <SwapIcon className="w-3.5 h-3.5" />
+                      <span>{syncing ? "Syncing..." : "Sync Live Counts"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditing(true)}
+                      className="h-9 px-3.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    >
+                      Edit counts
+                    </button>
+                  </>
                 )}
               </div>
             )}
@@ -283,14 +322,17 @@ export function RegistrationsBoard({
                       <th scope="col" className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
                         Department
                       </th>
-                      <th scope="col" className="px-5 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                      <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
                         1st year
                       </th>
-                      <th scope="col" className="px-5 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                      <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
                         2nd year
                       </th>
-                      <th scope="col" className="px-5 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                      <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
                         3rd year
+                      </th>
+                      <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                        4th year
                       </th>
                       <th scope="col" className="px-5 py-2.5 text-right text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                         count
@@ -299,7 +341,7 @@ export function RegistrationsBoard({
                   </thead>
                   <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                     {sheet.rows.map((row, idx) => {
-                      const rowTotal = row.year1 + row.year2 + row.year3;
+                      const rowTotal = row.year1 + row.year2 + row.year3 + (row.year4 ?? 0);
                       return (
                         <tr
                           key={row.department}
@@ -308,23 +350,26 @@ export function RegistrationsBoard({
                           <td className="px-5 py-2.5 text-sm font-medium text-zinc-900 dark:text-zinc-100">
                             {row.department}
                           </td>
-                          {(["year1", "year2", "year3"] as const).map((field) => (
-                            <td key={field} className="px-5 py-2.5 text-right text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
-                              {editing ? (
-                                <input
-                                  type="number"
-                                  min={0}
-                                  value={row[field]}
-                                  onChange={(e) => updateCell(idx, field, e.target.value)}
-                                  className="w-16 h-7 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 text-right text-xs tabular-nums"
-                                />
-                              ) : row[field] > 0 ? (
-                                row[field]
-                              ) : (
-                                <span className="text-zinc-300 dark:text-zinc-700">—</span>
-                              )}
-                            </td>
-                          ))}
+                          {(["year1", "year2", "year3", "year4"] as const).map((field) => {
+                            const val = row[field] ?? 0;
+                            return (
+                              <td key={field} className="px-4 py-2.5 text-right text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
+                                {editing ? (
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={val}
+                                    onChange={(e) => updateCell(idx, field, e.target.value)}
+                                    className="w-16 h-7 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2 text-right text-xs tabular-nums"
+                                  />
+                                ) : val > 0 ? (
+                                  val
+                                ) : (
+                                  <span className="text-zinc-300 dark:text-zinc-700">—</span>
+                                )}
+                              </td>
+                            );
+                          })}
                           <td className="px-5 py-2.5 text-right text-sm font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
                             {rowTotal > 0 ? rowTotal : <span className="text-zinc-300 dark:text-zinc-700">—</span>}
                           </td>
@@ -335,9 +380,10 @@ export function RegistrationsBoard({
                   <tfoot>
                     <tr className="border-t-2 border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950/60 font-semibold text-sm text-zinc-900 dark:text-zinc-100 tabular-nums">
                       <td className="px-5 py-3">Total count</td>
-                      <td className="px-5 py-3 text-right">{totals.year1}</td>
-                      <td className="px-5 py-3 text-right">{totals.year2}</td>
-                      <td className="px-5 py-3 text-right">{totals.year3}</td>
+                      <td className="px-4 py-3 text-right">{totals.year1}</td>
+                      <td className="px-4 py-3 text-right">{totals.year2}</td>
+                      <td className="px-4 py-3 text-right">{totals.year3}</td>
+                      <td className="px-4 py-3 text-right">{totals.year4}</td>
                       <td className="px-5 py-3 text-right">{totals.count}</td>
                     </tr>
                   </tfoot>

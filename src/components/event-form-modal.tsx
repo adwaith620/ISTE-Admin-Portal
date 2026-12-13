@@ -61,16 +61,19 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const isBusy = saveMutation.isPending || deleteMutation.isPending || uploading;
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") handleCancel();
+      if (e.key === "Escape" && !isBusy) handleCancel();
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isBusy]);
 
   async function handleCancel() {
+    if (isBusy) return;
     const unsaved = sessionUploadedPathsRef.current.filter(
       (p) => !initialPathsRef.current.has(p),
     );
@@ -248,9 +251,10 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
 
           <button
             type="button"
+            disabled={isBusy}
             onClick={handleCancel}
             aria-label="Close dialog"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-md text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-md text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
           >
             <CloseIcon className="w-4 h-4" />
           </button>
@@ -614,8 +618,9 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
           <div className="flex items-center gap-2.5">
             <button
               type="button"
+              disabled={isBusy}
               onClick={handleCancel}
-              className="h-9 inline-flex items-center justify-center rounded-md bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 px-4 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              className="h-9 inline-flex items-center justify-center rounded-md bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 px-4 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
             >
               Cancel
             </button>

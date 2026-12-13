@@ -1,7 +1,7 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
-import { readPrivateJson, writePrivateJson } from "@/lib/portal-storage";
+import { mutatePrivateJson, readPrivateJson, writePrivateJson } from "@/lib/portal-storage";
 
 export interface RegistrationDeptRow {
   department: string;
@@ -69,18 +69,10 @@ export async function saveRegistrationsSheet(
   return sanitized;
 }
 
-async function readAthenaRegs(): Promise<AthenaEventRegRow[]> {
-  const parsed = await readPrivateJson<AthenaEventRegRow[]>(ATHENA_REG_STORAGE_PATH, []);
-  return Array.isArray(parsed) ? parsed : [];
-}
-
-async function writeAthenaRegs(rows: AthenaEventRegRow[]): Promise<void> {
-  await writePrivateJson(ATHENA_REG_STORAGE_PATH, rows);
-}
-
 export async function fetchAthenaEventRegs(): Promise<AthenaEventRegRow[]> {
   await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
-  return readAthenaRegs();
+  const parsed = await readPrivateJson<AthenaEventRegRow[]>(ATHENA_REG_STORAGE_PATH, []);
+  return Array.isArray(parsed) ? parsed : [];
 }
 
 export async function addAthenaRegEvent(eventName: string): Promise<AthenaEventRegRow> {
@@ -88,7 +80,6 @@ export async function addAthenaRegEvent(eventName: string): Promise<AthenaEventR
   const cleanName = eventName.trim();
   if (!cleanName) throw new Error("Event name is required.");
 
-  const existing = await readAthenaRegs();
   const row: AthenaEventRegRow = {
     id: crypto.randomUUID(),
     eventName: cleanName,
@@ -96,8 +87,15 @@ export async function addAthenaRegEvent(eventName: string): Promise<AthenaEventR
     updatedBy: profile.username,
     updatedAt: new Date().toISOString(),
   };
-  await writeAthenaRegs([...existing, row]);
-  return row;
+
+  return mutatePrivateJson<AthenaEventRegRow[], AthenaEventRegRow>(
+    ATHENA_REG_STORAGE_PATH,
+    [],
+    (current) => ({
+      next: [...(Array.isArray(current) ? current : []), row],
+      result: row,
+    }),
+  );
 }
 
 export async function updateAthenaRegCount(
@@ -107,23 +105,33 @@ export async function updateAthenaRegCount(
   const profile = await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
   const safeCount = Math.max(0, Math.floor(Number(count) || 0));
 
-  const existing = await readAthenaRegs();
-  const idx = existing.findIndex((r) => r.id === id);
-  if (idx === -1) throw new Error("Event not found.");
-
-  const updated: AthenaEventRegRow = {
-    ...existing[idx],
-    count: safeCount,
-    updatedBy: profile.username,
-    updatedAt: new Date().toISOString(),
-  };
-  existing[idx] = updated;
-  await writeAthenaRegs(existing);
-  return updated;
+  return mutatePrivateJson<AthenaEventRegRow[], AthenaEventRegRow>(
+    ATHENA_REG_STORAGE_PATH,
+    [],
+    (current) => {
+      const list = Array.isArray(current) ? [...current] : [];
+      const idx = list.findIndex((r) => r.id === id);
+      if (idx === -1) throw new Error("Event not found.");
+      const updated: AthenaEventRegRow = {
+        ...list[idx],
+        count: safeCount,
+        updatedBy: profile.username,
+        updatedAt: new Date().toISOString(),
+      };
+      list[idx] = updated;
+      return { next: list, result: updated };
+    },
+  );
 }
 
 export async function deleteAthenaRegEvent(id: string): Promise<void> {
   await requireRole(["admin", "reg-head"], { redirectOnFail: false });
-  const existing = await readAthenaRegs();
-  await writeAthenaRegs(existing.filter((r) => r.id !== id));
+  await mutatePrivateJson<AthenaEventRegRow[], void>(
+    ATHENA_REG_STORAGE_PATH,
+    [],
+    (current) => ({
+      next: (Array.isArray(current) ? current : []).filter((r) => r.id !== id),
+      result: undefined,
+    }),
+  );
 }

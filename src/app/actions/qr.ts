@@ -1,7 +1,7 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
-import { readPrivateJson, writePrivateJson } from "@/lib/portal-storage";
+import { mutatePrivateJson, readPrivateJson } from "@/lib/portal-storage";
 import { triggerSiteRevalidation } from "@/lib/revalidate";
 import { QR_AMOUNTS, type MembershipQrRow, type QrAmount } from "@/lib/schemas";
 import { createClient } from "@/lib/supabase/server";
@@ -37,10 +37,6 @@ async function readFallbackQrs(): Promise<MembershipQrRow[]> {
         updated_at: "",
       },
   );
-}
-
-async function writeFallbackQrs(rows: MembershipQrRow[]): Promise<void> {
-  await writePrivateJson(QR_FALLBACK_PATH, rows);
 }
 
 export async function fetchMembershipQrs(): Promise<MembershipQrRow[]> {
@@ -88,6 +84,8 @@ export async function pushMembershipQrChanges(
   const supabase = await createClient();
 
   let usedFallback = false;
+  const pathsToDelete: string[] = [];
+
   for (const item of updates) {
     const { error } = await supabase
       .from("membership_qrs")
@@ -109,27 +107,49 @@ export async function pushMembershipQrChanges(
       throw new Error(error.message);
     }
 
-    if (item.oldImagePath && item.oldImagePath !== imagePathOr(item.imagePath)) {
-      await supabase.storage.from("event-posters").remove([item.oldImagePath]);
+    if (item.oldImagePath && item.oldImagePath !== item.imagePath) {
+      pathsToDelete.push(item.oldImagePath);
     }
   }
 
   if (usedFallback) {
-    const current = await readFallbackQrs();
-    const map = new Map<number, MembershipQrRow>(current.map((r) => [r.amount, r]));
-    for (const item of updates) {
-      map.set(item.amount, {
-        amount: item.amount,
-        image_url: item.imageUrl,
-        image_path: item.imagePath,
-        updated_by: profile.id,
-        updated_at: new Date().toISOString(),
-      });
-      if (item.oldImagePath && item.oldImagePath !== item.imagePath) {
-        await supabase.storage.from("event-posters").remove([item.oldImagePath]);
-      }
-    }
-    await writeFallbackQrs(QR_AMOUNTS.map((a) => map.get(a)!));
+    const oldPathsFromFallback = await mutatePrivateJson<MembershipQrRow[], string[]>(
+      QR_FALLBACK_PATH,
+      defaultQrs(),
+      (current) => {
+        const map = new Map<number, MembershipQrRow>(
+          (Array.isArray(current) && current.length > 0 ? current : defaultQrs()).map((r) => [
+            r.amount,
+            r,
+          ]),
+        );
+        const obsolete: string[] = [];
+        for (const item of updates) {
+          const prevRow = map.get(item.amount);
+          const oldPath = item.oldImagePath ?? prevRow?.image_path ?? null;
+          if (oldPath && oldPath !== item.imagePath) {
+            obsolete.push(oldPath);
+          }
+          map.set(item.amount, {
+            amount: item.amount,
+            image_url: item.imageUrl,
+            image_path: item.imagePath,
+            updated_by: profile.id,
+            updated_at: new Date().toISOString(),
+          });
+        }
+        return {
+          next: QR_AMOUNTS.map((a) => map.get(a)!),
+          result: obsolete,
+        };
+      },
+    );
+    pathsToDelete.push(...oldPathsFromFallback);
+  }
+
+  // Delete obsolete QR images only after metadata persistence succeeds
+  if (pathsToDelete.length > 0) {
+    await supabase.storage.from("event-posters").remove(Array.from(new Set(pathsToDelete)));
   }
 
   await Promise.all([
@@ -138,8 +158,4 @@ export async function pushMembershipQrChanges(
   ]);
 
   return fetchMembershipQrs();
-}
-
-function imagePathOr(p: string) {
-  return p;
 }

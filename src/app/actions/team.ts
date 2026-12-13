@@ -58,8 +58,11 @@ export async function createTeamMember(input: CreateMemberValues): Promise<Profi
 }
 
 export async function updateMemberRole(id: string, role: UserRole): Promise<ProfileRow> {
-  await requireRole(["admin"], { redirectOnFail: false });
+  const current = await requireRole(["admin"], { redirectOnFail: false });
   const parsedRole = roleSchema.parse(role);
+  if (current.id === id && parsedRole !== "admin") {
+    throw new Error("You cannot remove your own admin role.");
+  }
   const admin = createAdminClient();
 
   const { data, error } = await admin

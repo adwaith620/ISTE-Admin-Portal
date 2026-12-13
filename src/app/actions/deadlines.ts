@@ -1,7 +1,7 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
-import { readPrivateJson, writePrivateJson } from "@/lib/portal-storage";
+import { mutatePrivateJson, readPrivateJson } from "@/lib/portal-storage";
 import { canAssignDeadlines, getRoleTeam, isHeadRole } from "@/lib/roles";
 import {
   createDeadlineSchema,
@@ -37,10 +37,6 @@ function canViewDeadline(profile: ProfileRow, row: DeadlineRow): boolean {
 async function readFallbackDeadlines(): Promise<DeadlineRow[]> {
   const parsed = await readPrivateJson<DeadlineRow[]>(STORAGE_FALLBACK_PATH, []);
   return Array.isArray(parsed) ? parsed.map(normalizeDeadlineRow) : [];
-}
-
-async function writeFallbackDeadlines(rows: DeadlineRow[]): Promise<void> {
-  await writePrivateJson(STORAGE_FALLBACK_PATH, rows);
 }
 
 export async function fetchDeadlines(): Promise<DeadlineRow[]> {
@@ -114,9 +110,14 @@ export async function createDeadline(input: CreateDeadlineValues): Promise<Deadl
         created_at: now,
         updated_at: now,
       };
-      const existing = await readFallbackDeadlines();
-      await writeFallbackDeadlines([row, ...existing]);
-      return row;
+      return mutatePrivateJson<DeadlineRow[], DeadlineRow>(
+        STORAGE_FALLBACK_PATH,
+        [],
+        (current) => ({
+          next: [row, ...current.map(normalizeDeadlineRow)],
+          result: row,
+        }),
+      );
     }
     throw new Error(error.message);
   }
@@ -134,22 +135,27 @@ export async function updateDeadlineStatus(id: string, statusNote: string): Prom
     .maybeSingle();
 
   if (fetchErr && isMissingTableError(fetchErr.message)) {
-    const existing = await readFallbackDeadlines();
-    const idx = existing.findIndex((d) => d.id === id);
-    if (idx === -1) throw new Error("Deadline not found.");
-    if (!canViewDeadline(profile, existing[idx])) {
-      throw new Error("Forbidden: you cannot update this team's deadline.");
-    }
-    const updated: DeadlineRow = {
-      ...existing[idx],
-      status_note: statusNote.trim(),
-      updated_by: profile.id,
-      updated_by_name: profile.username,
-      updated_at: new Date().toISOString(),
-    };
-    existing[idx] = updated;
-    await writeFallbackDeadlines(existing);
-    return updated;
+    return mutatePrivateJson<DeadlineRow[], DeadlineRow>(
+      STORAGE_FALLBACK_PATH,
+      [],
+      (current) => {
+        const list = current.map(normalizeDeadlineRow);
+        const idx = list.findIndex((d) => d.id === id);
+        if (idx === -1) throw new Error("Deadline not found.");
+        if (!canViewDeadline(profile, list[idx])) {
+          throw new Error("Forbidden: you cannot update this team's deadline.");
+        }
+        const updated: DeadlineRow = {
+          ...list[idx],
+          status_note: statusNote.trim(),
+          updated_by: profile.id,
+          updated_by_name: profile.username,
+          updated_at: new Date().toISOString(),
+        };
+        list[idx] = updated;
+        return { next: list, result: updated };
+      },
+    );
   }
 
   if (fetchErr || !existingRow) {
@@ -191,25 +197,30 @@ export async function toggleDeadlineChecklistItem(
     .maybeSingle();
 
   if (fetchErr && isMissingTableError(fetchErr.message)) {
-    const existing = await readFallbackDeadlines();
-    const idx = existing.findIndex((d) => d.id === deadlineId);
-    if (idx === -1) throw new Error("Deadline not found.");
-    if (!canViewDeadline(profile, existing[idx])) {
-      throw new Error("Forbidden: you cannot update this team's deadline.");
-    }
-    const nextChecklist = existing[idx].checklist.map((item) =>
-      item.id === itemId ? { ...item, done } : item,
+    return mutatePrivateJson<DeadlineRow[], DeadlineRow>(
+      STORAGE_FALLBACK_PATH,
+      [],
+      (current) => {
+        const list = current.map(normalizeDeadlineRow);
+        const idx = list.findIndex((d) => d.id === deadlineId);
+        if (idx === -1) throw new Error("Deadline not found.");
+        if (!canViewDeadline(profile, list[idx])) {
+          throw new Error("Forbidden: you cannot update this team's deadline.");
+        }
+        const nextChecklist = list[idx].checklist.map((item) =>
+          item.id === itemId ? { ...item, done } : item,
+        );
+        const updated: DeadlineRow = {
+          ...list[idx],
+          checklist: nextChecklist,
+          updated_by: profile.id,
+          updated_by_name: profile.username,
+          updated_at: new Date().toISOString(),
+        };
+        list[idx] = updated;
+        return { next: list, result: updated };
+      },
     );
-    const updated: DeadlineRow = {
-      ...existing[idx],
-      checklist: nextChecklist,
-      updated_by: profile.id,
-      updated_by_name: profile.username,
-      updated_at: new Date().toISOString(),
-    };
-    existing[idx] = updated;
-    await writeFallbackDeadlines(existing);
-    return updated;
   }
 
   if (fetchErr || !existingRow) {
@@ -254,12 +265,18 @@ export async function deleteDeadline(id: string): Promise<void> {
     .maybeSingle();
 
   if (fetchErr && isMissingTableError(fetchErr.message)) {
-    const existing = await readFallbackDeadlines();
-    const target = existing.find((d) => d.id === id);
-    if (target && isHeadRole(profile.role) && target.team !== getRoleTeam(profile.role)) {
-      throw new Error("Team Heads can only delete deadlines for their own team.");
-    }
-    await writeFallbackDeadlines(existing.filter((d) => d.id !== id));
+    await mutatePrivateJson<DeadlineRow[], void>(
+      STORAGE_FALLBACK_PATH,
+      [],
+      (current) => {
+        const list = current.map(normalizeDeadlineRow);
+        const target = list.find((d) => d.id === id);
+        if (target && isHeadRole(profile.role) && target.team !== getRoleTeam(profile.role)) {
+          throw new Error("Team Heads can only delete deadlines for their own team.");
+        }
+        return { next: list.filter((d) => d.id !== id), result: undefined };
+      },
+    );
     return;
   }
 

@@ -29,6 +29,7 @@ export function RegistrationsBoard({
   const [activeTab, setActiveTab] = useState<"iste" | "athena">("iste");
 
   // ISTE department table state
+  const [savedSheet, setSavedSheet] = useState<RegistrationsSheet>(initialSheet);
   const [sheet, setSheet] = useState<RegistrationsSheet>(initialSheet);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -80,6 +81,7 @@ export function RegistrationsBoard({
     setSaving(true);
     try {
       const saved = await saveRegistrationsSheet(sheet);
+      setSavedSheet(saved);
       setSheet(saved);
       setEditing(false);
     } catch (err) {
@@ -193,7 +195,7 @@ export function RegistrationsBoard({
                     <button
                       type="button"
                       onClick={() => {
-                        setSheet(initialSheet);
+                        setSheet(savedSheet);
                         setEditing(false);
                       }}
                       className="h-9 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-medium text-zinc-700 dark:text-zinc-200"

@@ -1,6 +1,5 @@
 "use server";
 
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { sendPasswordResetEmail } from "@/lib/mailer";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
@@ -20,15 +19,18 @@ async function resolveEmail(identifier: string): Promise<string | null> {
   return data?.email ?? null;
 }
 
-async function getServerOrigin(): Promise<string> {
-  if (process.env.NEXT_PUBLIC_SITE_URL) {
-    return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/+$/, "");
+function getTrustedOrigin(): string {
+  const configured = process.env.NEXT_PUBLIC_SITE_URL;
+  if (configured) {
+    return configured.replace(/\/+$/, "");
   }
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
-  const isLocal = host.startsWith("localhost") || host.startsWith("127.0.0.1");
-  const proto = h.get("x-forwarded-proto") ?? (isLocal ? "http" : "https");
-  return `${proto}://${host}`;
+  if (process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL}`;
+  }
+  if (process.env.NODE_ENV !== "production") {
+    return "http://localhost:3000";
+  }
+  throw new Error("NEXT_PUBLIC_SITE_URL is not configured.");
 }
 
 export async function signInWithIdentifier(identifier: string, password: string) {
@@ -53,7 +55,7 @@ export async function sendPasswordReset(identifier: string) {
   }
 
   try {
-    const origin = await getServerOrigin();
+    const origin = getTrustedOrigin();
     const admin = createAdminClient();
     const { data, error } = await admin.auth.admin.generateLink({
       type: "recovery",

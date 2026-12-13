@@ -1,11 +1,12 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
+import { readPrivateJson, writePrivateJson } from "@/lib/portal-storage";
 import { triggerSiteRevalidation } from "@/lib/revalidate";
 import { QR_AMOUNTS, type MembershipQrRow, type QrAmount } from "@/lib/schemas";
-import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
 
-const QR_FALLBACK_PATH = "_portal/membership_qrs.json";
+const QR_FALLBACK_PATH = "membership_qrs.json";
 
 function isMissingTableError(message: string): boolean {
   return /Could not find the table|relation .* does not exist/i.test(message);
@@ -22,41 +23,24 @@ function defaultQrs(): MembershipQrRow[] {
 }
 
 async function readFallbackQrs(): Promise<MembershipQrRow[]> {
-  const admin = createAdminClient();
-  const { data, error } = await admin.storage
-    .from("event-posters")
-    .download(QR_FALLBACK_PATH);
-
-  if (error || !data) return defaultQrs();
-  try {
-    const parsed = JSON.parse(await data.text()) as MembershipQrRow[];
-    const byAmount = new Map<number, MembershipQrRow>();
-    for (const r of parsed) byAmount.set(r.amount, r);
-    return QR_AMOUNTS.map(
-      (amount) =>
-        byAmount.get(amount) ?? {
-          amount,
-          image_url: null,
-          image_path: null,
-          updated_by: null,
-          updated_at: "",
-        },
-    );
-  } catch {
-    return defaultQrs();
-  }
+  const parsed = await readPrivateJson<MembershipQrRow[]>(QR_FALLBACK_PATH, []);
+  if (!Array.isArray(parsed) || parsed.length === 0) return defaultQrs();
+  const byAmount = new Map<number, MembershipQrRow>();
+  for (const r of parsed) byAmount.set(r.amount, r);
+  return QR_AMOUNTS.map(
+    (amount) =>
+      byAmount.get(amount) ?? {
+        amount,
+        image_url: null,
+        image_path: null,
+        updated_by: null,
+        updated_at: "",
+      },
+  );
 }
 
 async function writeFallbackQrs(rows: MembershipQrRow[]): Promise<void> {
-  const admin = createAdminClient();
-  const blob = new Blob([JSON.stringify(rows)], { type: "application/json" });
-  const { error } = await admin.storage
-    .from("event-posters")
-    .upload(QR_FALLBACK_PATH, blob, {
-      contentType: "application/json",
-      upsert: true,
-    });
-  if (error) throw new Error(error.message);
+  await writePrivateJson(QR_FALLBACK_PATH, rows);
 }
 
 export async function fetchMembershipQrs(): Promise<MembershipQrRow[]> {

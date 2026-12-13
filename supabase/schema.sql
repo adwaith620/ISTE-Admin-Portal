@@ -223,9 +223,13 @@ create policy "Members update deadline status"
   using (true)
   with check (true);
 
--- 6. Storage Bucket & Policies (event-posters)
+-- 6. Storage Buckets & Policies
 insert into storage.buckets (id, name, public)
 values ('event-posters', 'event-posters', true)
+on conflict (id) do nothing;
+
+insert into storage.buckets (id, name, public)
+values ('portal-data', 'portal-data', false)
 on conflict (id) do nothing;
 
 drop policy if exists "Public read event posters" on storage.objects;

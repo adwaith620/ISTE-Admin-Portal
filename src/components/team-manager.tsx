@@ -29,7 +29,7 @@ export function TeamManager({
 
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState(() => "Iste@2026!94");
+  const [password, setPassword] = useState("");
   const [role, setRole] = useState<UserRole>("pr");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,7 +132,8 @@ export function TeamManager({
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="flex-1 min-w-0 h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+            placeholder="Click Generate or enter password"
+            className="flex-1 min-w-0 h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 font-mono text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
           />
           <button
             type="button"

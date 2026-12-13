@@ -24,7 +24,7 @@ export default function LoginPage() {
 
     try {
       if (forgotMode) {
-        const res = await sendPasswordReset(identifier, window.location.origin);
+        const res = await sendPasswordReset(identifier);
         if (res.error) setError(res.error);
         else setMessage("Password reset email sent. Check your inbox.");
       } else {

@@ -1,6 +1,7 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
+import { readPrivateJson, writePrivateJson } from "@/lib/portal-storage";
 import { canAssignDeadlines, getRoleTeam, isHeadRole } from "@/lib/roles";
 import {
   createDeadlineSchema,
@@ -10,9 +11,9 @@ import {
   type DeadlineRow,
   type ProfileRow,
 } from "@/lib/schemas";
-import { createAdminClient, createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
 
-const STORAGE_FALLBACK_PATH = "_portal/deadlines.json";
+const STORAGE_FALLBACK_PATH = "deadlines.json";
 const ALL_ROLES = [...USER_ROLES];
 
 function isMissingTableError(message: string): boolean {
@@ -34,30 +35,12 @@ function canViewDeadline(profile: ProfileRow, row: DeadlineRow): boolean {
 }
 
 async function readFallbackDeadlines(): Promise<DeadlineRow[]> {
-  const admin = createAdminClient();
-  const { data, error } = await admin.storage
-    .from("event-posters")
-    .download(STORAGE_FALLBACK_PATH);
-
-  if (error || !data) return [];
-  try {
-    const parsed = JSON.parse(await data.text());
-    return Array.isArray(parsed) ? (parsed as DeadlineRow[]).map(normalizeDeadlineRow) : [];
-  } catch {
-    return [];
-  }
+  const parsed = await readPrivateJson<DeadlineRow[]>(STORAGE_FALLBACK_PATH, []);
+  return Array.isArray(parsed) ? parsed.map(normalizeDeadlineRow) : [];
 }
 
 async function writeFallbackDeadlines(rows: DeadlineRow[]): Promise<void> {
-  const admin = createAdminClient();
-  const blob = new Blob([JSON.stringify(rows)], { type: "application/json" });
-  const { error } = await admin.storage
-    .from("event-posters")
-    .upload(STORAGE_FALLBACK_PATH, blob, {
-      contentType: "application/json",
-      upsert: true,
-    });
-  if (error) throw new Error(error.message);
+  await writePrivateJson(STORAGE_FALLBACK_PATH, rows);
 }
 
 export async function fetchDeadlines(): Promise<DeadlineRow[]> {
@@ -144,6 +127,40 @@ export async function updateDeadlineStatus(id: string, statusNote: string): Prom
   const profile = await requireRole(ALL_ROLES, { redirectOnFail: false });
   const supabase = await createClient();
 
+  const { data: existingRow, error: fetchErr } = await supabase
+    .from("event_deadlines")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (fetchErr && isMissingTableError(fetchErr.message)) {
+    const existing = await readFallbackDeadlines();
+    const idx = existing.findIndex((d) => d.id === id);
+    if (idx === -1) throw new Error("Deadline not found.");
+    if (!canViewDeadline(profile, existing[idx])) {
+      throw new Error("Forbidden: you cannot update this team's deadline.");
+    }
+    const updated: DeadlineRow = {
+      ...existing[idx],
+      status_note: statusNote.trim(),
+      updated_by: profile.id,
+      updated_by_name: profile.username,
+      updated_at: new Date().toISOString(),
+    };
+    existing[idx] = updated;
+    await writeFallbackDeadlines(existing);
+    return updated;
+  }
+
+  if (fetchErr || !existingRow) {
+    throw new Error(fetchErr?.message ?? "Deadline not found.");
+  }
+
+  const normalized = normalizeDeadlineRow(existingRow as DeadlineRow);
+  if (!canViewDeadline(profile, normalized)) {
+    throw new Error("Forbidden: you cannot update this team's deadline.");
+  }
+
   const { data, error } = await supabase
     .from("event_deadlines")
     .update({
@@ -155,27 +172,7 @@ export async function updateDeadlineStatus(id: string, statusNote: string): Prom
     .select("*")
     .single();
 
-  if (error) {
-    if (isMissingTableError(error.message)) {
-      const existing = await readFallbackDeadlines();
-      const idx = existing.findIndex((d) => d.id === id);
-      if (idx === -1) throw new Error("Deadline not found.");
-      if (!canViewDeadline(profile, existing[idx])) {
-        throw new Error("Forbidden: you cannot update this team's deadline.");
-      }
-      const updated: DeadlineRow = {
-        ...existing[idx],
-        status_note: statusNote.trim(),
-        updated_by: profile.id,
-        updated_by_name: profile.username,
-        updated_at: new Date().toISOString(),
-      };
-      existing[idx] = updated;
-      await writeFallbackDeadlines(existing);
-      return updated;
-    }
-    throw new Error(error.message);
-  }
+  if (error) throw new Error(error.message);
   return normalizeDeadlineRow(data as DeadlineRow);
 }
 
@@ -220,6 +217,10 @@ export async function toggleDeadlineChecklistItem(
   }
 
   const normalized = normalizeDeadlineRow(existingRow as DeadlineRow);
+  if (!canViewDeadline(profile, normalized)) {
+    throw new Error("Forbidden: you cannot update this team's deadline.");
+  }
+
   const nextChecklist = normalized.checklist.map((item) =>
     item.id === itemId ? { ...item, done } : item,
   );
@@ -246,17 +247,31 @@ export async function deleteDeadline(id: string): Promise<void> {
   }
 
   const supabase = await createClient();
-  const { error } = await supabase.from("event_deadlines").delete().eq("id", id);
-  if (error) {
-    if (isMissingTableError(error.message)) {
-      const existing = await readFallbackDeadlines();
-      const target = existing.find((d) => d.id === id);
-      if (target && isHeadRole(profile.role) && target.team !== getRoleTeam(profile.role)) {
-        throw new Error("Team Heads can only delete deadlines for their own team.");
-      }
-      await writeFallbackDeadlines(existing.filter((d) => d.id !== id));
-      return;
+  const { data: existingRow, error: fetchErr } = await supabase
+    .from("event_deadlines")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (fetchErr && isMissingTableError(fetchErr.message)) {
+    const existing = await readFallbackDeadlines();
+    const target = existing.find((d) => d.id === id);
+    if (target && isHeadRole(profile.role) && target.team !== getRoleTeam(profile.role)) {
+      throw new Error("Team Heads can only delete deadlines for their own team.");
     }
-    throw new Error(error.message);
+    await writeFallbackDeadlines(existing.filter((d) => d.id !== id));
+    return;
   }
+
+  if (fetchErr) throw new Error(fetchErr.message);
+  if (
+    existingRow &&
+    isHeadRole(profile.role) &&
+    (existingRow as DeadlineRow).team !== getRoleTeam(profile.role)
+  ) {
+    throw new Error("Team Heads can only delete deadlines for their own team.");
+  }
+
+  const { error } = await supabase.from("event_deadlines").delete().eq("id", id);
+  if (error) throw new Error(error.message);
 }

@@ -1,5 +1,6 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { sendPasswordResetEmail } from "@/lib/mailer";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
@@ -19,6 +20,17 @@ async function resolveEmail(identifier: string): Promise<string | null> {
   return data?.email ?? null;
 }
 
+async function getServerOrigin(): Promise<string> {
+  if (process.env.NEXT_PUBLIC_SITE_URL) {
+    return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/+$/, "");
+  }
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
+  const isLocal = host.startsWith("localhost") || host.startsWith("127.0.0.1");
+  const proto = h.get("x-forwarded-proto") ?? (isLocal ? "http" : "https");
+  return `${proto}://${host}`;
+}
+
 export async function signInWithIdentifier(identifier: string, password: string) {
   const email = await resolveEmail(identifier);
   if (!email) {
@@ -34,13 +46,14 @@ export async function signInWithIdentifier(identifier: string, password: string)
   return { error: null };
 }
 
-export async function sendPasswordReset(identifier: string, origin: string) {
+export async function sendPasswordReset(identifier: string) {
   const email = await resolveEmail(identifier);
   if (!email) {
     return { error: "No account found for that username or email." };
   }
 
   try {
+    const origin = await getServerOrigin();
     const admin = createAdminClient();
     const { data, error } = await admin.auth.admin.generateLink({
       type: "recovery",

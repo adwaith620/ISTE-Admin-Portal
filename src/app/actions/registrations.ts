@@ -1,7 +1,7 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
-import { createAdminClient } from "@/lib/supabase/server";
+import { readPrivateJson, writePrivateJson } from "@/lib/portal-storage";
 
 export interface RegistrationDeptRow {
   department: string;
@@ -23,8 +23,8 @@ export interface AthenaEventRegRow {
   updatedAt?: string;
 }
 
-const REG_STORAGE_PATH = "_portal/registrations.json";
-const ATHENA_REG_STORAGE_PATH = "_portal/athena_registrations.json";
+const REG_STORAGE_PATH = "registrations.json";
+const ATHENA_REG_STORAGE_PATH = "athena_registrations.json";
 
 const DEFAULT_SHEET: RegistrationsSheet = {
   reportDate: "12/12/2026",
@@ -43,28 +43,17 @@ const DEFAULT_SHEET: RegistrationsSheet = {
 
 export async function fetchRegistrationsSheet(): Promise<RegistrationsSheet> {
   await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
-  const admin = createAdminClient();
-  const { data, error } = await admin.storage
-    .from("event-posters")
-    .download(REG_STORAGE_PATH);
-
-  if (error || !data) return DEFAULT_SHEET;
-  try {
-    const parsed = JSON.parse(await data.text()) as RegistrationsSheet;
-    if (parsed && Array.isArray(parsed.rows) && parsed.rows.length > 0) {
-      return parsed;
-    }
-    return DEFAULT_SHEET;
-  } catch {
-    return DEFAULT_SHEET;
+  const parsed = await readPrivateJson<RegistrationsSheet>(REG_STORAGE_PATH, DEFAULT_SHEET);
+  if (parsed && Array.isArray(parsed.rows) && parsed.rows.length > 0) {
+    return parsed;
   }
+  return DEFAULT_SHEET;
 }
 
 export async function saveRegistrationsSheet(
   sheet: RegistrationsSheet,
 ): Promise<RegistrationsSheet> {
   await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
-  const admin = createAdminClient();
 
   const sanitized: RegistrationsSheet = {
     reportDate: sheet.reportDate.trim() || DEFAULT_SHEET.reportDate,
@@ -76,43 +65,17 @@ export async function saveRegistrationsSheet(
     })),
   };
 
-  const blob = new Blob([JSON.stringify(sanitized)], { type: "application/json" });
-  const { error } = await admin.storage
-    .from("event-posters")
-    .upload(REG_STORAGE_PATH, blob, {
-      contentType: "application/json",
-      upsert: true,
-    });
-
-  if (error) throw new Error(error.message);
+  await writePrivateJson(REG_STORAGE_PATH, sanitized);
   return sanitized;
 }
 
 async function readAthenaRegs(): Promise<AthenaEventRegRow[]> {
-  const admin = createAdminClient();
-  const { data, error } = await admin.storage
-    .from("event-posters")
-    .download(ATHENA_REG_STORAGE_PATH);
-
-  if (error || !data) return [];
-  try {
-    const parsed = JSON.parse(await data.text());
-    return Array.isArray(parsed) ? (parsed as AthenaEventRegRow[]) : [];
-  } catch {
-    return [];
-  }
+  const parsed = await readPrivateJson<AthenaEventRegRow[]>(ATHENA_REG_STORAGE_PATH, []);
+  return Array.isArray(parsed) ? parsed : [];
 }
 
 async function writeAthenaRegs(rows: AthenaEventRegRow[]): Promise<void> {
-  const admin = createAdminClient();
-  const blob = new Blob([JSON.stringify(rows)], { type: "application/json" });
-  const { error } = await admin.storage
-    .from("event-posters")
-    .upload(ATHENA_REG_STORAGE_PATH, blob, {
-      contentType: "application/json",
-      upsert: true,
-    });
-  if (error) throw new Error(error.message);
+  await writePrivateJson(ATHENA_REG_STORAGE_PATH, rows);
 }
 
 export async function fetchAthenaEventRegs(): Promise<AthenaEventRegRow[]> {

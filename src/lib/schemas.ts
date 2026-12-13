@@ -51,7 +51,10 @@ export type DeadlineTeam = (typeof DEADLINE_TEAMS)[number];
 export const deadlineTeamSchema = z.enum(DEADLINE_TEAMS);
 
 export const eventPosterSchema = z.object({
-  url: z.string().min(1),
+  url: z
+    .string()
+    .trim()
+    .refine((v) => /^https?:\/\/.+/.test(v), "Enter a valid image URL (https://...)"),
   path: z.string().default(""),
   label: z.string().trim().max(60).optional().default(""),
 });

@@ -87,7 +87,7 @@ export function PortalHeader({ profile }: { profile: ProfileRow }) {
             {menuOpen && (
               <ul
                 role="menu"
-                className="absolute right-0 mt-1.5 w-56 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg py-1 z-30"
+                className="absolute right-0 top-full mt-1.5 w-56 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 z-50"
               >
                 <li role="presentation" className="px-3 py-2 border-b border-zinc-100 dark:border-zinc-800">
                   <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">

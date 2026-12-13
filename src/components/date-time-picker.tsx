@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon } from "@/components/icons";
 
 const MONTHS = [
@@ -67,7 +68,9 @@ export function CalendarDateInput({
   placeholder?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   const parsedInitial = value ? new Date(value) : null;
   const validInitial = parsedInitial && !Number.isNaN(parsedInitial.getTime()) ? parsedInitial : null;
@@ -75,19 +78,46 @@ export function CalendarDateInput({
   const [viewYear, setViewYear] = useState(() => validInitial?.getFullYear() ?? new Date().getFullYear());
   const [viewMonth, setViewMonth] = useState(() => validInitial?.getMonth() ?? new Date().getMonth());
 
+  function updatePosition() {
+    if (!buttonRef.current) return;
+    const rect = buttonRef.current.getBoundingClientRect();
+    const popoverWidth = 264;
+    const popoverHeight = 310;
+    const left = Math.min(
+      Math.max(8, rect.left),
+      Math.max(8, window.innerWidth - popoverWidth - 8),
+    );
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top =
+      spaceBelow >= popoverHeight + 8 || rect.top < popoverHeight + 8
+        ? Math.min(rect.bottom + 6, window.innerHeight - popoverHeight - 8)
+        : Math.max(8, rect.top - popoverHeight - 6);
+    setCoords({ top, left });
+  }
+
   useEffect(() => {
     if (!open) return;
+    updatePosition();
     function onDocClick(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
+      const target = e.target as Node;
+      if (
+        buttonRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
+      ) {
+        return;
       }
+      setOpen(false);
     }
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") setOpen(false);
     }
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
     document.addEventListener("mousedown", onDocClick);
     document.addEventListener("keydown", onKey);
     return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
       document.removeEventListener("mousedown", onDocClick);
       document.removeEventListener("keydown", onKey);
     };
@@ -125,23 +155,13 @@ export function CalendarDateInput({
     ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
   ];
 
-  return (
-    <div ref={containerRef} className="relative">
-      <button
-        id={id}
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-left text-sm flex items-center justify-between gap-2 hover:border-zinc-400 dark:hover:border-zinc-600 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
-      >
-        <span className={value ? "text-zinc-900 dark:text-zinc-100 tabular-nums" : "text-zinc-400"}>
-          {value || placeholder}
-        </span>
-        <CalendarIcon className="w-4 h-4 text-zinc-400 shrink-0" />
-      </button>
-
-      {open && (
-        <div className="absolute left-0 mt-1.5 z-50 w-64 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl p-3">
+  const popover = open
+    ? createPortal(
+        <div
+          ref={popoverRef}
+          style={{ top: coords.top, left: coords.left }}
+          className="fixed z-[120] w-[264px] rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl p-3"
+        >
           <div className="flex items-center justify-between mb-2">
             <button
               type="button"
@@ -208,8 +228,27 @@ export function CalendarDateInput({
               </button>
             </div>
           )}
-        </div>
-      )}
+        </div>,
+        document.body,
+      )
+    : null;
+
+  return (
+    <div className="relative">
+      <button
+        ref={buttonRef}
+        id={id}
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-left text-sm flex items-center justify-between gap-2 hover:border-zinc-400 dark:hover:border-zinc-600 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+      >
+        <span className={value ? "text-zinc-900 dark:text-zinc-100 tabular-nums" : "text-zinc-400"}>
+          {value || placeholder}
+        </span>
+        <CalendarIcon className="w-4 h-4 text-zinc-400 shrink-0" />
+      </button>
+      {popover}
     </div>
   );
 }

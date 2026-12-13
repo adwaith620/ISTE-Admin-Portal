@@ -55,14 +55,14 @@ function EventCardMedia({ event }: { event: EventRow }) {
 
   if (posters.length === 0) {
     return (
-      <div className="aspect-video w-full bg-zinc-100 dark:bg-zinc-800/60 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-zinc-400">
+      <div className="aspect-video w-full rounded-t-lg overflow-hidden bg-zinc-100 dark:bg-zinc-800/60 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-zinc-400">
         <ImageIcon className="w-6 h-6" />
       </div>
     );
   }
 
   return (
-    <div className="group/media relative aspect-video w-full overflow-hidden bg-zinc-100 dark:bg-zinc-800 border-b border-zinc-200 dark:border-zinc-800">
+    <div className="group/media relative aspect-video w-full rounded-t-lg overflow-hidden bg-zinc-100 dark:bg-zinc-800 border-b border-zinc-200 dark:border-zinc-800">
       <img
         src={current.url}
         alt={current.label || `${event.title} poster`}
@@ -353,7 +353,7 @@ export function EventsBoard({
               return (
                 <article
                   key={event.id}
-                  className="h-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden flex flex-col transition-colors hover:border-zinc-300 dark:hover:border-zinc-700"
+                  className="h-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg flex flex-col transition-colors hover:border-zinc-300 dark:hover:border-zinc-700"
                 >
                   <EventCardMedia event={event} />
 
@@ -396,7 +396,7 @@ export function EventsBoard({
                           {menuOpen && (
                             <ul
                               role="menu"
-                              className="absolute right-0 mt-1 w-48 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg py-1 z-30"
+                              className="absolute right-0 top-full mt-1.5 w-48 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1 z-40"
                             >
                               <li role="menuitem">
                                 <button

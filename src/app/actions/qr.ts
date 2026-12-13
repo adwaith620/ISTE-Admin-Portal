@@ -1,6 +1,7 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
+import { triggerSiteRevalidation } from "@/lib/revalidate";
 import { QR_AMOUNTS, type MembershipQrRow, type QrAmount } from "@/lib/schemas";
 import { createClient } from "@/lib/supabase/server";
 
@@ -14,7 +15,6 @@ export async function fetchMembershipQrs(): Promise<MembershipQrRow[]> {
     .order("amount", { ascending: false });
 
   if (error) {
-    // Return empty slots if table hasn't been created yet
     return QR_AMOUNTS.map((amount) => ({
       amount,
       image_url: null,
@@ -41,34 +41,41 @@ export async function fetchMembershipQrs(): Promise<MembershipQrRow[]> {
   );
 }
 
-export async function saveMembershipQr(
-  amount: QrAmount,
-  imageUrl: string,
-  imagePath: string,
-  oldImagePath?: string | null,
-): Promise<MembershipQrRow> {
+export async function pushMembershipQrChanges(
+  updates: {
+    amount: QrAmount;
+    imageUrl: string;
+    imagePath: string;
+    oldImagePath?: string | null;
+  }[],
+): Promise<MembershipQrRow[]> {
   const profile = await requireRole(["admin", "tech"], { redirectOnFail: false });
   const supabase = await createClient();
 
-  const { data, error } = await supabase
-    .from("membership_qrs")
-    .upsert(
-      {
-        amount,
-        image_url: imageUrl,
-        image_path: imagePath,
-        updated_by: profile.id,
-      },
-      { onConflict: "amount" },
-    )
-    .select("*")
-    .single();
+  for (const item of updates) {
+    const { error } = await supabase
+      .from("membership_qrs")
+      .upsert(
+        {
+          amount: item.amount,
+          image_url: item.imageUrl,
+          image_path: item.imagePath,
+          updated_by: profile.id,
+        },
+        { onConflict: "amount" },
+      );
 
-  if (error) throw new Error(error.message);
+    if (error) throw new Error(error.message);
 
-  if (oldImagePath && oldImagePath !== imagePath) {
-    await supabase.storage.from("event-posters").remove([oldImagePath]);
+    if (item.oldImagePath && item.oldImagePath !== item.imagePath) {
+      await supabase.storage.from("event-posters").remove([item.oldImagePath]);
+    }
   }
 
-  return data as MembershipQrRow;
+  await Promise.all([
+    triggerSiteRevalidation("iste"),
+    triggerSiteRevalidation("athena"),
+  ]);
+
+  return fetchMembershipQrs();
 }

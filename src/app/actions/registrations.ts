@@ -15,7 +15,16 @@ export interface RegistrationsSheet {
   rows: RegistrationDeptRow[];
 }
 
+export interface AthenaEventRegRow {
+  id: string;
+  eventName: string;
+  count: number;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
 const REG_STORAGE_PATH = "_portal/registrations.json";
+const ATHENA_REG_STORAGE_PATH = "_portal/athena_registrations.json";
 
 const DEFAULT_SHEET: RegistrationsSheet = {
   reportDate: "12/12/2026",
@@ -77,4 +86,81 @@ export async function saveRegistrationsSheet(
 
   if (error) throw new Error(error.message);
   return sanitized;
+}
+
+async function readAthenaRegs(): Promise<AthenaEventRegRow[]> {
+  const admin = createAdminClient();
+  const { data, error } = await admin.storage
+    .from("event-posters")
+    .download(ATHENA_REG_STORAGE_PATH);
+
+  if (error || !data) return [];
+  try {
+    const parsed = JSON.parse(await data.text());
+    return Array.isArray(parsed) ? (parsed as AthenaEventRegRow[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeAthenaRegs(rows: AthenaEventRegRow[]): Promise<void> {
+  const admin = createAdminClient();
+  const blob = new Blob([JSON.stringify(rows)], { type: "application/json" });
+  const { error } = await admin.storage
+    .from("event-posters")
+    .upload(ATHENA_REG_STORAGE_PATH, blob, {
+      contentType: "application/json",
+      upsert: true,
+    });
+  if (error) throw new Error(error.message);
+}
+
+export async function fetchAthenaEventRegs(): Promise<AthenaEventRegRow[]> {
+  await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
+  return readAthenaRegs();
+}
+
+export async function addAthenaRegEvent(eventName: string): Promise<AthenaEventRegRow> {
+  const profile = await requireRole(["admin", "reg-head"], { redirectOnFail: false });
+  const cleanName = eventName.trim();
+  if (!cleanName) throw new Error("Event name is required.");
+
+  const existing = await readAthenaRegs();
+  const row: AthenaEventRegRow = {
+    id: crypto.randomUUID(),
+    eventName: cleanName,
+    count: 0,
+    updatedBy: profile.username,
+    updatedAt: new Date().toISOString(),
+  };
+  await writeAthenaRegs([...existing, row]);
+  return row;
+}
+
+export async function updateAthenaRegCount(
+  id: string,
+  count: number,
+): Promise<AthenaEventRegRow> {
+  const profile = await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
+  const safeCount = Math.max(0, Math.floor(Number(count) || 0));
+
+  const existing = await readAthenaRegs();
+  const idx = existing.findIndex((r) => r.id === id);
+  if (idx === -1) throw new Error("Event not found.");
+
+  const updated: AthenaEventRegRow = {
+    ...existing[idx],
+    count: safeCount,
+    updatedBy: profile.username,
+    updatedAt: new Date().toISOString(),
+  };
+  existing[idx] = updated;
+  await writeAthenaRegs(existing);
+  return updated;
+}
+
+export async function deleteAthenaRegEvent(id: string): Promise<void> {
+  await requireRole(["admin", "reg-head"], { redirectOnFail: false });
+  const existing = await readAthenaRegs();
+  await writeAthenaRegs(existing.filter((r) => r.id !== id));
 }

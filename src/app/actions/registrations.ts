@@ -40,16 +40,16 @@ const STANDARD_DEPARTMENTS = [
 ] as const;
 
 const DEFAULT_SHEET: RegistrationsSheet = {
-  reportDate: "12/12/2026",
+  reportDate: "13/12/2026",
   rows: [
     { department: "CS", year1: 58, year2: 12, year3: 0, year4: 0 },
     { department: "CS AI", year1: 29, year2: 5, year3: 0, year4: 0 },
-    { department: "ECE", year1: 68, year2: 26, year3: 0, year4: 0 },
-    { department: "EEE", year1: 24, year2: 4, year3: 0, year4: 0 },
-    { department: "ER", year1: 15, year2: 1, year3: 0, year4: 0 },
-    { department: "Mech", year1: 78, year2: 7, year3: 2, year4: 0 },
+    { department: "ECE", year1: 69, year2: 26, year3: 0, year4: 0 },
+    { department: "EEE", year1: 28, year2: 4, year3: 0, year4: 0 },
+    { department: "ER", year1: 16, year2: 1, year3: 0, year4: 0 },
+    { department: "Mech", year1: 81, year2: 7, year3: 2, year4: 0 },
     { department: "Civil", year1: 64, year2: 8, year3: 0, year4: 0 },
-    { department: "Chemical", year1: 34, year2: 3, year3: 0, year4: 0 },
+    { department: "Chemical", year1: 34, year2: 4, year3: 0, year4: 0 },
     { department: "Arch", year1: 0, year2: 0, year3: 0, year4: 0 },
   ],
 };

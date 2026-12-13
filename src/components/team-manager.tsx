@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { createTeamMember, deleteTeamMember, updateMemberRole } from "@/app/actions/team";
 import { ArrowLeftIcon, CloseIcon } from "@/components/icons";
+import { NavDrawer } from "@/components/nav-drawer";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { createMemberSchema, type ProfileRow, type UserRole } from "@/lib/schemas";
 
@@ -15,12 +16,13 @@ function generatePassword(): string {
 }
 
 export function TeamManager({
-  currentUserId,
+  profile,
   initialMembers,
 }: {
-  currentUserId: string;
+  profile: ProfileRow;
   initialMembers: ProfileRow[];
 }) {
+  const currentUserId = profile.id;
   const [members, setMembers] = useState<ProfileRow[]>(initialMembers);
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
 
@@ -152,6 +154,9 @@ export function TeamManager({
           className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
         >
           <option value="pr">PR</option>
+          <option value="tech">Tech</option>
+          <option value="finance">Finance</option>
+          <option value="member">Member</option>
           <option value="admin">Admin</option>
         </select>
       </div>
@@ -171,6 +176,7 @@ export function TeamManager({
       <header className="sticky top-0 z-20 bg-white/95 dark:bg-zinc-950/95 backdrop-blur border-b border-zinc-200 dark:border-zinc-800">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
+            <NavDrawer profile={profile} />
             <Link
               href="/"
               aria-label="Back to Workspaces"
@@ -259,6 +265,9 @@ export function TeamManager({
                           >
                             <option value="admin">Admin</option>
                             <option value="pr">PR</option>
+                            <option value="tech">Tech</option>
+                            <option value="finance">Finance</option>
+                            <option value="member">Member</option>
                           </select>
                         ) : (
                           <span
@@ -268,7 +277,7 @@ export function TeamManager({
                                 : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
                             }`}
                           >
-                            {member.role === "admin" ? "Admin" : "PR"}
+                            {member.role.toUpperCase()}
                           </span>
                         )}
                       </td>
@@ -320,7 +329,7 @@ export function TeamManager({
                           : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
                       }`}
                     >
-                      {member.role === "admin" ? "Admin" : "PR"}
+                      {member.role.toUpperCase()}
                     </span>
                   </div>
 

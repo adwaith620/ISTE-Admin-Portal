@@ -7,6 +7,7 @@ import {
   type EventFormValues,
   type EventPoster,
   type EventRow,
+  type EventStatus,
 } from "@/lib/schemas";
 import type { SiteKey } from "@/lib/site-config";
 import { createClient } from "@/lib/supabase/server";
@@ -27,11 +28,18 @@ function normalizePosters(row: Partial<EventRow>): EventPoster[] {
   return [];
 }
 
+function normalizeCoordinators(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((c): c is string => typeof c === "string" && c.trim().length > 0);
+}
+
 function normalizeEventRow(row: EventRow): EventRow {
   const posters = normalizePosters(row);
   return {
     ...row,
     posters,
+    program_coordinators: normalizeCoordinators(row.program_coordinators),
+    registration_open: Boolean(row.registration_open),
     poster_url: row.poster_url ?? posters[0]?.url ?? null,
     poster_path: row.poster_path ?? (posters[0]?.path || null),
   };
@@ -46,8 +54,12 @@ function collectStoragePaths(posters: EventPoster[], singlePath?: string | null)
   return Array.from(set);
 }
 
+function isMissingColumnError(message: string): boolean {
+  return /column .* of relation .* does not exist|Could not find the .* column/i.test(message);
+}
+
 export async function fetchEvents(site: SiteKey): Promise<EventRow[]> {
-  await requireRole(["admin", "pr"], { redirectOnFail: false });
+  await requireRole(["admin", "pr", "tech", "finance", "member"], { redirectOnFail: false });
   const supabase = await createClient();
 
   const { data, error } = await supabase
@@ -58,6 +70,26 @@ export async function fetchEvents(site: SiteKey): Promise<EventRow[]> {
 
   if (error) throw new Error(error.message);
   return ((data ?? []) as EventRow[]).map(normalizeEventRow);
+}
+
+export async function updateEventStatus(
+  id: string,
+  site: SiteKey,
+  status: EventStatus,
+): Promise<EventRow> {
+  const profile = await requireRole(["admin", "pr"], { redirectOnFail: false });
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("events")
+    .update({ status, updated_by: profile.id })
+    .eq("id", id)
+    .select("*")
+    .single();
+
+  if (error) throw new Error(error.message);
+  await triggerSiteRevalidation(site);
+  return normalizeEventRow(data as EventRow);
 }
 
 export async function saveEvent(
@@ -76,29 +108,50 @@ export async function saveEvent(
         : [];
 
   const primary = posters[0] ?? null;
+  const coordinators = (parsed.program_coordinators ?? [])
+    .map((c) => c.trim())
+    .filter(Boolean);
 
-  const payload = {
+  const corePayload = {
     site: parsed.site,
     status: parsed.status,
     title: parsed.title,
-    description: parsed.description || null,
+    description: parsed.description,
     event_date: parsed.event_date || null,
     venue: parsed.venue || null,
-    registration_link: parsed.registration_link || null,
+    registration_link: parsed.registration_open ? parsed.registration_link || null : null,
     poster_url: primary?.url ?? null,
     poster_path: primary?.path || null,
-    posters,
     updated_by: profile.id,
+  };
+
+  const extendedPayload = {
+    ...corePayload,
+    registration_open: parsed.registration_open,
+    program_coordinators: coordinators,
+    posters,
   };
 
   let saved: EventRow;
   if (parsed.id) {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("events")
-      .update(payload)
+      .update(extendedPayload)
       .eq("id", parsed.id)
       .select("*")
       .single();
+
+    if (error && isMissingColumnError(error.message)) {
+      const retry = await supabase
+        .from("events")
+        .update(corePayload)
+        .eq("id", parsed.id)
+        .select("*")
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error) throw new Error(error.message);
     saved = normalizeEventRow(data as EventRow);
 
@@ -110,11 +163,22 @@ export async function saveEvent(
       }
     }
   } else {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("events")
-      .insert(payload)
+      .insert(extendedPayload)
       .select("*")
       .single();
+
+    if (error && isMissingColumnError(error.message)) {
+      const retry = await supabase
+        .from("events")
+        .insert(corePayload)
+        .select("*")
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error) throw new Error(error.message);
     saved = normalizeEventRow(data as EventRow);
   }
@@ -129,7 +193,7 @@ export async function deleteEvent(id: string, site: SiteKey): Promise<void> {
 
   const { data: existing } = await supabase
     .from("events")
-    .select("poster_path, posters")
+    .select("*")
     .eq("id", id)
     .maybeSingle();
 

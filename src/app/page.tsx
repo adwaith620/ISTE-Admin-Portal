@@ -7,7 +7,7 @@ import { SITE_CONFIG } from "@/lib/site-config";
 export const dynamic = "force-dynamic";
 
 export default async function PortalSwitcherPage() {
-  const profile = await requireRole(["admin", "pr"]);
+  const profile = await requireRole(["admin", "pr", "tech", "finance", "member"]);
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">

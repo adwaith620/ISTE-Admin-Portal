@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, ImageIcon, TrashIcon, UploadIcon } from "@/components/icons";
-import { useSaveEvent } from "@/hooks/use-events";
+import { CalendarDateInput, formatEventDateTime, parseEventDateTime } from "@/components/date-time-picker";
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, ImageIcon, PlusIcon, TrashIcon, UploadIcon } from "@/components/icons";
+import { useDeleteEvent, useSaveEvent } from "@/hooks/use-events";
 import { compressPosterToWebP } from "@/lib/image";
 import { eventFormSchema, type EventPoster, type EventRow, type EventStatus } from "@/lib/schemas";
 import { SITE_CONFIG, type SiteKey } from "@/lib/site-config";
@@ -27,13 +28,27 @@ function getInitialPosters(event: EventRow | null): EventPoster[] {
 export function EventFormModal({ site, event, defaultStatus, onClose }: EventFormModalProps) {
   const isEditing = Boolean(event);
   const saveMutation = useSaveEvent(site);
+  const deleteMutation = useDeleteEvent(site);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const initialDT = parseEventDateTime(event?.event_date ?? "");
 
   const [title, setTitle] = useState(event?.title ?? "");
   const [description, setDescription] = useState(event?.description ?? "");
-  const [eventDate, setEventDate] = useState(event?.event_date ?? "");
+  const [dateStr, setDateStr] = useState(initialDT.dateStr);
+  const [hour, setHour] = useState(initialDT.hour);
+  const [minute, setMinute] = useState(initialDT.minute);
+  const [period, setPeriod] = useState<"AM" | "PM">(initialDT.period);
   const [venue, setVenue] = useState(event?.venue ?? "");
+  const [registrationOpen, setRegistrationOpen] = useState<boolean>(
+    event?.registration_open ?? Boolean(event?.registration_link),
+  );
   const [registrationLink, setRegistrationLink] = useState(event?.registration_link ?? "");
+  const [coordinators, setCoordinators] = useState<string[]>(() =>
+    event?.program_coordinators && event.program_coordinators.length > 0
+      ? event.program_coordinators
+      : [""],
+  );
   const [status, setStatus] = useState<EventStatus>(event?.status ?? defaultStatus);
   const [posters, setPosters] = useState<EventPoster[]>(() => getInitialPosters(event));
 
@@ -56,7 +71,6 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
   }, []);
 
   async function handleCancel() {
-    // Clean up any newly uploaded files from this modal session that weren't saved
     const unsaved = sessionUploadedPathsRef.current.filter(
       (p) => !initialPathsRef.current.has(p),
     );
@@ -142,20 +156,52 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
     setPosters((prev) => prev.map((p, i) => (i === index ? { ...p, label } : p)));
   }
 
+  function handleCoordinatorChange(index: number, val: string) {
+    setCoordinators((prev) => prev.map((c, i) => (i === index ? val : c)));
+  }
+
+  function handleAddCoordinator() {
+    setCoordinators((prev) => [...prev, ""]);
+  }
+
+  function handleRemoveCoordinator(index: number) {
+    setCoordinators((prev) => {
+      const next = prev.filter((_, i) => i !== index);
+      return next.length > 0 ? next : [""];
+    });
+  }
+
+  async function handleDelete() {
+    if (!event) return;
+    if (!window.confirm(`Delete "${event.title}"? This also removes all uploaded images.`)) return;
+    setError(null);
+    try {
+      await deleteMutation.mutateAsync(event.id);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete event.");
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
 
     const primary = posters[0] ?? null;
+    const formattedDate = formatEventDateTime(dateStr, hour, minute, period);
+    const cleanedCoordinators = coordinators.map((c) => c.trim()).filter(Boolean);
+
     const candidate = {
       id: event?.id,
       site,
       status,
       title,
       description,
-      event_date: eventDate,
+      event_date: formattedDate,
       venue,
-      registration_link: registrationLink,
+      registration_open: registrationOpen,
+      registration_link: registrationOpen ? registrationLink : "",
+      program_coordinators: cleanedCoordinators,
       poster_url: primary?.url ?? null,
       poster_path: primary?.path || null,
       posters,
@@ -163,7 +209,7 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
 
     const parsed = eventFormSchema.safeParse(candidate);
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "Please check the form fields.");
+      setError(parsed.error.issues[0]?.message ?? "Please check the required fields.");
       return;
     }
 
@@ -339,7 +385,7 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
           <div className="md:col-span-7 flex flex-col gap-4">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="event-title" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                Event Title
+                Event Title <span className="text-red-500">*</span>
               </label>
               <input
                 id="event-title"
@@ -354,11 +400,12 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="event-details" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                Description
+                Description <span className="text-red-500">*</span>
               </label>
               <textarea
                 id="event-details"
                 rows={3}
+                required
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Brief overview, tracks, or highlights..."
@@ -366,24 +413,69 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
               />
             </div>
 
+            {/* Date Calendar Popup + Separate Hour / Minute / AM-PM boxes */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="event-date" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                  Date &amp; Time
+                  Date
                 </label>
-                <input
+                <CalendarDateInput
                   id="event-date"
-                  type="text"
-                  value={eventDate}
-                  onChange={(e) => setEventDate(e.target.value)}
-                  placeholder="Dec 8 – Dec 9, 2026"
-                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 tabular-nums focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  value={dateStr}
+                  onChange={setDateStr}
+                  placeholder="Pick a date"
                 />
               </div>
 
               <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Time
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={hour}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === "" || (Number(v) >= 1 && Number(v) <= 12)) setHour(v);
+                    }}
+                    placeholder="HH"
+                    aria-label="Hour"
+                    className="w-14 h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-2 text-center text-sm tabular-nums text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  />
+                  <span className="text-zinc-400 font-medium">:</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    value={minute}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === "" || (Number(v) >= 0 && Number(v) <= 59 && v.length <= 2)) setMinute(v);
+                    }}
+                    placeholder="MM"
+                    aria-label="Minute"
+                    className="w-14 h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-2 text-center text-sm tabular-nums text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  />
+                  <select
+                    aria-label="AM or PM"
+                    value={period}
+                    onChange={(e) => setPeriod(e.target.value as "AM" | "PM")}
+                    className="h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-2 text-sm font-medium text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  >
+                    <option value="AM">AM</option>
+                    <option value="PM">PM</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="flex flex-col gap-1.5">
                 <label htmlFor="event-venue" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                  Venue
+                  Venue <span className="text-zinc-400 font-normal">(optional)</span>
                 </label>
                 <input
                   id="event-venue"
@@ -394,29 +486,14 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
                   className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
                 />
               </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="event-link" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                  Registration Link
-                </label>
-                <input
-                  id="event-link"
-                  type="url"
-                  value={registrationLink}
-                  onChange={(e) => setRegistrationLink(e.target.value)}
-                  placeholder="https://iste.campus.edu/event"
-                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
-                />
-              </div>
 
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="event-status" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                  Status
+                  Status <span className="text-red-500">*</span>
                 </label>
                 <select
                   id="event-status"
+                  required
                   value={status}
                   onChange={(e) => setStatus(e.target.value as EventStatus)}
                   className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
@@ -427,26 +504,131 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
                 </select>
               </div>
             </div>
+
+            {/* Program Coordinators */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Program Coordinators
+                </span>
+                <button
+                  type="button"
+                  onClick={handleAddCoordinator}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100"
+                >
+                  <PlusIcon className="w-3.5 h-3.5" />
+                  <span>Add coordinator</span>
+                </button>
+              </div>
+              <div className="flex flex-col gap-2">
+                {coordinators.map((coord, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={coord}
+                      onChange={(e) => handleCoordinatorChange(idx, e.target.value)}
+                      placeholder={`Coordinator ${idx + 1} name`}
+                      className="flex-1 h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                    />
+                    {coordinators.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCoordinator(idx)}
+                        aria-label="Remove coordinator"
+                        className="w-9 h-9 rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-400 hover:text-red-600 dark:hover:text-red-400 inline-flex items-center justify-center"
+                      >
+                        <TrashIcon className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Registration Open / Closed + Optional Link */}
+            <div className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/40 p-3 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Registration
+                </span>
+                <div className="inline-flex rounded-md bg-zinc-200/70 dark:bg-zinc-800 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setRegistrationOpen(false)}
+                    className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+                      !registrationOpen
+                        ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                        : "text-zinc-500 dark:text-zinc-400"
+                    }`}
+                  >
+                    Closed
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRegistrationOpen(true)}
+                    className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+                      registrationOpen
+                        ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                        : "text-zinc-500 dark:text-zinc-400"
+                    }`}
+                  >
+                    Open
+                  </button>
+                </div>
+              </div>
+
+              {registrationOpen && (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="event-link" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    Registration Link <span className="text-zinc-400 font-normal">(optional)</span>
+                  </label>
+                  <input
+                    id="event-link"
+                    type="url"
+                    value={registrationLink}
+                    onChange={(e) => setRegistrationLink(e.target.value)}
+                    placeholder="https://iste.campus.edu/register"
+                    className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </form>
 
-        <footer className="px-5 py-3.5 bg-zinc-50 dark:bg-zinc-950/60 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-end gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleCancel}
-            className="h-9 inline-flex items-center justify-center rounded-md bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 px-4 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
-          >
-            Cancel
-          </button>
+        <footer className="px-5 py-3.5 bg-zinc-50 dark:bg-zinc-950/60 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2.5 shrink-0">
+          <div>
+            {isEditing && (
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={deleteMutation.isPending}
+                className="h-9 inline-flex items-center gap-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-white dark:bg-zinc-900 text-red-600 dark:text-red-400 px-3 text-sm font-medium hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50"
+              >
+                <TrashIcon className="w-3.5 h-3.5" />
+                <span>{deleteMutation.isPending ? "Deleting..." : "Delete"}</span>
+              </button>
+            )}
+          </div>
 
-          <button
-            type="submit"
-            form="event-form"
-            disabled={saveMutation.isPending || uploading}
-            className="h-9 inline-flex items-center justify-center rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-4 text-sm font-medium hover:opacity-90 disabled:opacity-50"
-          >
-            {saveMutation.isPending ? "Saving..." : isEditing ? "Save changes" : "Create event"}
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="h-9 inline-flex items-center justify-center rounded-md bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 px-4 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="submit"
+              form="event-form"
+              disabled={saveMutation.isPending || uploading}
+              className="h-9 inline-flex items-center justify-center rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-4 text-sm font-medium hover:opacity-90 disabled:opacity-50"
+            >
+              {saveMutation.isPending ? "Saving..." : isEditing ? "Save changes" : "Create event"}
+            </button>
+          </div>
         </footer>
       </div>
     </div>

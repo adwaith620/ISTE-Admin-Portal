@@ -1,0 +1,297 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { createDeadline, deleteDeadline, updateDeadlineStatus } from "@/app/actions/deadlines";
+import { CalendarDateInput } from "@/components/date-time-picker";
+import { TrashIcon } from "@/components/icons";
+import { PortalHeader } from "@/components/portal-header";
+import {
+  createDeadlineSchema,
+  DEADLINE_TEAMS,
+  type DeadlineRow,
+  type DeadlineTeam,
+  type ProfileRow,
+} from "@/lib/schemas";
+
+export function DeadlinesManager({
+  profile,
+  initialDeadlines,
+}: {
+  profile: ProfileRow;
+  initialDeadlines: DeadlineRow[];
+}) {
+  const isAdmin = profile.role === "admin";
+  const [deadlines, setDeadlines] = useState<DeadlineRow[]>(initialDeadlines);
+  const [teamFilter, setTeamFilter] = useState<string>("all");
+
+  // Admin add form
+  const [eventTitle, setEventTitle] = useState("");
+  const [team, setTeam] = useState<DeadlineTeam>("Tech");
+  const [taskTitle, setTaskTitle] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  // Member status drafts
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const filtered = useMemo(() => {
+    if (teamFilter === "all") return deadlines;
+    return deadlines.filter((d) => d.team === teamFilter);
+  }, [deadlines, teamFilter]);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+
+    const parsed = createDeadlineSchema.safeParse({
+      event_title: eventTitle,
+      team,
+      task_title: taskTitle,
+      due_date: dueDate,
+    });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "Please fill all deadline fields.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const created = await createDeadline(parsed.data);
+      setDeadlines((prev) => [created, ...prev]);
+      setEventTitle("");
+      setTaskTitle("");
+      setDueDate("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add deadline.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSaveStatus(item: DeadlineRow) {
+    setError(null);
+    setSavingId(item.id);
+    const nextNote = drafts[item.id] ?? item.status_note;
+    try {
+      const updated = await updateDeadlineStatus(item.id, nextNote);
+      setDeadlines((prev) => prev.map((d) => (d.id === item.id ? updated : d)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update status.");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    if (!window.confirm("Delete this deadline?")) return;
+    setError(null);
+    try {
+      await deleteDeadline(id);
+      setDeadlines((prev) => prev.filter((d) => d.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete deadline.");
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">
+      <PortalHeader profile={profile} />
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className={`${isAdmin ? "lg:col-span-8" : "lg:col-span-12"} flex flex-col gap-4`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+                Team Deadlines
+              </h1>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                {isAdmin
+                  ? "Assign event deadlines per team and track member status updates."
+                  : "View assigned deadlines and update your team status."}
+              </p>
+            </div>
+
+            <select
+              aria-label="Filter by team"
+              value={teamFilter}
+              onChange={(e) => setTeamFilter(e.target.value)}
+              className="h-9 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-3 text-xs font-medium text-zinc-900 dark:text-zinc-100"
+            >
+              <option value="all">All Teams</option>
+              {DEADLINE_TEAMS.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {error && (
+            <div className="rounded-md bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-3 py-2 text-xs font-medium">
+              {error}
+            </div>
+          )}
+
+          {filtered.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 py-12 px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
+              No deadlines found.
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {filtered.map((item) => {
+                const currentValue = drafts[item.id] ?? item.status_note;
+                const isDirty = currentValue !== item.status_note;
+                return (
+                  <article
+                    key={item.id}
+                    className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-2 py-0.5 text-[11px] font-medium">
+                            {item.team}
+                          </span>
+                          <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                            {item.event_title}
+                          </span>
+                        </div>
+                        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                          {item.task_title}
+                        </h2>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
+                          Due {item.due_date}
+                        </span>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(item.id)}
+                            aria-label="Delete deadline"
+                            className="w-7 h-7 rounded flex items-center justify-center text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                          >
+                            <TrashIcon className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={currentValue}
+                        onChange={(e) =>
+                          setDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+                        }
+                        placeholder="Update status (e.g. In progress, Completed, Blocked...)"
+                        className="flex-1 h-9 rounded-md bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingId === item.id || (!isDirty && item.status_note === currentValue)}
+                        onClick={() => handleSaveStatus(item)}
+                        className="h-9 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-3 text-xs font-medium hover:opacity-90 disabled:opacity-40"
+                      >
+                        {savingId === item.id ? "Saving..." : "Save"}
+                      </button>
+                    </div>
+
+                    {item.updated_by_name && item.status_note && (
+                      <p className="text-[11px] text-zinc-400">
+                        Last updated by {item.updated_by_name}
+                      </p>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {isAdmin && (
+          <aside className="lg:col-span-4 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+            <header className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">
+              <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                Add Deadline
+              </h2>
+            </header>
+
+            <form onSubmit={handleCreate} className="p-5 flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="dl-event" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Event Name
+                </label>
+                <input
+                  id="dl-event"
+                  type="text"
+                  required
+                  value={eventTitle}
+                  onChange={(e) => setEventTitle(e.target.value)}
+                  placeholder="e.g. HackSprint 24h"
+                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="dl-team" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Team
+                </label>
+                <select
+                  id="dl-team"
+                  value={team}
+                  onChange={(e) => setTeam(e.target.value as DeadlineTeam)}
+                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                >
+                  {DEADLINE_TEAMS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="dl-task" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Deadline Task
+                </label>
+                <input
+                  id="dl-task"
+                  type="text"
+                  required
+                  value={taskTitle}
+                  onChange={(e) => setTaskTitle(e.target.value)}
+                  placeholder="e.g. Finalize poster & guidelines"
+                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="dl-due" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Due Date
+                </label>
+                <CalendarDateInput
+                  id="dl-due"
+                  value={dueDate}
+                  onChange={setDueDate}
+                  placeholder="Pick due date"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="mt-1 w-full h-9 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-medium hover:opacity-90 disabled:opacity-50"
+              >
+                {submitting ? "Adding..." : "Add deadline"}
+              </button>
+            </form>
+          </aside>
+        )}
+      </main>
+    </div>
+  );
+}

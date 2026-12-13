@@ -9,9 +9,13 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   username text unique not null,
   email text unique not null,
-  role text not null check (role in ('admin', 'pr')) default 'pr',
+  role text not null check (role in ('admin', 'pr', 'tech', 'finance', 'member')) default 'pr',
   created_at timestamptz not null default now()
 );
+
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles
+  add constraint profiles_role_check check (role in ('admin', 'pr', 'tech', 'finance', 'member'));
 
 -- 2. Events Table
 create table if not exists public.events (
@@ -22,7 +26,9 @@ create table if not exists public.events (
   description text,
   event_date text,
   venue text,
+  registration_open boolean not null default false,
   registration_link text,
+  program_coordinators jsonb not null default '[]'::jsonb,
   poster_url text,
   poster_path text,
   posters jsonb not null default '[]'::jsonb,
@@ -33,6 +39,10 @@ create table if not exists public.events (
 
 alter table public.events
   add column if not exists posters jsonb not null default '[]'::jsonb;
+alter table public.events
+  add column if not exists program_coordinators jsonb not null default '[]'::jsonb;
+alter table public.events
+  add column if not exists registration_open boolean not null default false;
 
 create index if not exists idx_events_site_status on public.events (site, status, created_at desc);
 
@@ -63,11 +73,49 @@ as $$
   select role from public.profiles where id = auth.uid();
 $$;
 
--- 3. Row Level Security (RLS)
+-- 3. Membership QR Codes Table (700, 600, 500, 400, 300)
+create table if not exists public.membership_qrs (
+  amount integer primary key check (amount in (700, 600, 500, 400, 300)),
+  image_url text,
+  image_path text,
+  updated_by uuid references public.profiles(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists trg_membership_qrs_updated_at on public.membership_qrs;
+create trigger trg_membership_qrs_updated_at
+before update on public.membership_qrs
+for each row execute function public.set_updated_at();
+
+-- 4. Event Deadlines Table
+create table if not exists public.event_deadlines (
+  id uuid primary key default gen_random_uuid(),
+  event_title text not null,
+  team text not null check (team in (
+    'Tech', 'PC', 'PR', 'SR', 'Finance', 'Design',
+    'Execom Members', 'Registration', 'Leap PC', 'Doc', 'Operations'
+  )),
+  task_title text not null,
+  due_date text not null,
+  status_note text not null default '',
+  updated_by uuid references public.profiles(id) on delete set null,
+  updated_by_name text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists trg_event_deadlines_updated_at on public.event_deadlines;
+create trigger trg_event_deadlines_updated_at
+before update on public.event_deadlines
+for each row execute function public.set_updated_at();
+
+-- 5. Row Level Security (RLS)
 alter table public.profiles enable row level security;
 alter table public.events enable row level security;
+alter table public.membership_qrs enable row level security;
+alter table public.event_deadlines enable row level security;
 
--- Profiles RLS: admin has full access; pr can read only their own profile
+-- Profiles RLS: admin has full access; members can read only their own profile
 drop policy if exists "Admins full access on profiles" on public.profiles;
 create policy "Admins full access on profiles"
   on public.profiles
@@ -99,7 +147,53 @@ create policy "Team manage events"
   using (public.current_user_role() in ('admin', 'pr'))
   with check (public.current_user_role() in ('admin', 'pr'));
 
--- 4. Storage Bucket & Policies (event-posters)
+-- Membership QRs RLS: public read; admin and tech can manage
+drop policy if exists "Public read membership qrs" on public.membership_qrs;
+create policy "Public read membership qrs"
+  on public.membership_qrs
+  for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Tech and Admin manage membership qrs" on public.membership_qrs;
+create policy "Tech and Admin manage membership qrs"
+  on public.membership_qrs
+  for all
+  to authenticated
+  using (public.current_user_role() in ('admin', 'tech'))
+  with check (public.current_user_role() in ('admin', 'tech'));
+
+-- Event Deadlines RLS: all authenticated members can read & update status_note; admins can insert/delete
+drop policy if exists "Authenticated read deadlines" on public.event_deadlines;
+create policy "Authenticated read deadlines"
+  on public.event_deadlines
+  for select
+  to authenticated
+  using (true);
+
+drop policy if exists "Admins insert deadlines" on public.event_deadlines;
+create policy "Admins insert deadlines"
+  on public.event_deadlines
+  for insert
+  to authenticated
+  with check (public.current_user_role() = 'admin');
+
+drop policy if exists "Admins delete deadlines" on public.event_deadlines;
+create policy "Admins delete deadlines"
+  on public.event_deadlines
+  for delete
+  to authenticated
+  using (public.current_user_role() = 'admin');
+
+drop policy if exists "Members update deadline status" on public.event_deadlines;
+create policy "Members update deadline status"
+  on public.event_deadlines
+  for update
+  to authenticated
+  using (true)
+  with check (true);
+
+-- 6. Storage Bucket & Policies (event-posters)
 insert into storage.buckets (id, name, public)
 values ('event-posters', 'event-posters', true)
 on conflict (id) do nothing;
@@ -118,8 +212,8 @@ create policy "Team upload event posters"
   to authenticated
   with check (
     bucket_id = 'event-posters'
-    and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr')
+    and (storage.foldername(name))[1] in ('iste', 'athena', 'qr')
+    and public.current_user_role() in ('admin', 'pr', 'tech')
   );
 
 drop policy if exists "Team update event posters" on storage.objects;
@@ -129,13 +223,13 @@ create policy "Team update event posters"
   to authenticated
   using (
     bucket_id = 'event-posters'
-    and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr')
+    and (storage.foldername(name))[1] in ('iste', 'athena', 'qr')
+    and public.current_user_role() in ('admin', 'pr', 'tech')
   )
   with check (
     bucket_id = 'event-posters'
-    and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr')
+    and (storage.foldername(name))[1] in ('iste', 'athena', 'qr')
+    and public.current_user_role() in ('admin', 'pr', 'tech')
   );
 
 drop policy if exists "Team delete event posters" on storage.objects;
@@ -145,6 +239,6 @@ create policy "Team delete event posters"
   to authenticated
   using (
     bucket_id = 'event-posters'
-    and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr')
+    and (storage.foldername(name))[1] in ('iste', 'athena', 'qr')
+    and public.current_user_role() in ('admin', 'pr', 'tech')
   );

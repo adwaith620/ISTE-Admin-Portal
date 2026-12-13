@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { signOutAction } from "@/app/actions/auth";
 import { ChevronDownIcon, LogOutIcon, UsersIcon } from "@/components/icons";
+import { NavDrawer } from "@/components/nav-drawer";
 import { ThemeToggle } from "@/components/theme-toggle";
 import type { ProfileRow } from "@/lib/schemas";
 
@@ -29,18 +30,21 @@ export function PortalHeader({ profile }: { profile: ProfileRow }) {
   }, []);
 
   const initials = profile.username.slice(0, 2).toUpperCase();
-  const roleLabel = profile.role === "admin" ? "Admin" : "PR";
+  const roleLabel = profile.role.toUpperCase();
 
   return (
     <header className="sticky top-0 z-20 bg-white/95 dark:bg-zinc-950/95 backdrop-blur border-b border-zinc-200 dark:border-zinc-800">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-md bg-zinc-900 dark:bg-zinc-800 p-1 flex items-center justify-center shrink-0">
-            <img src="/iste-logo.png" alt="ISTE logo" className="w-full h-full object-contain" />
-          </div>
-          <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 tracking-tight truncate">
-            ISTE · Athena Admin
-          </span>
+          <NavDrawer profile={profile} />
+          <Link href="/" className="flex items-center gap-2.5 min-w-0">
+            <div className="w-7 h-7 rounded-md bg-zinc-900 dark:bg-zinc-800 p-1 flex items-center justify-center shrink-0">
+              <img src="/iste-logo.png" alt="ISTE logo" className="w-full h-full object-contain" />
+            </div>
+            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 tracking-tight truncate">
+              ISTE · Athena Admin
+            </span>
+          </Link>
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -93,19 +97,6 @@ export function PortalHeader({ profile }: { profile: ProfileRow }) {
                     {profile.email}
                   </p>
                 </li>
-
-                {profile.role === "admin" && (
-                  <li role="menuitem" className="md:hidden">
-                    <Link
-                      href="/admin/team"
-                      onClick={() => setMenuOpen(false)}
-                      className="px-3 py-2 text-sm text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-2"
-                    >
-                      <UsersIcon className="w-4 h-4 text-zinc-500" />
-                      <span>Manage Team</span>
-                    </Link>
-                  </li>
-                )}
 
                 <li role="menuitem">
                   <form action={signOutAction}>

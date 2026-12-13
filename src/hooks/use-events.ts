@@ -1,8 +1,8 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { deleteEvent, fetchEvents, saveEvent } from "@/app/actions/events";
-import type { EventFormValues, EventRow } from "@/lib/schemas";
+import { deleteEvent, fetchEvents, saveEvent, updateEventStatus } from "@/app/actions/events";
+import type { EventFormValues, EventRow, EventStatus } from "@/lib/schemas";
 import type { SiteKey } from "@/lib/site-config";
 
 export function useEvents(site: SiteKey, initialData?: EventRow[]) {
@@ -23,6 +23,17 @@ export function useSaveEvent(site: SiteKey) {
       values: EventFormValues;
       removedPosterPaths?: string[];
     }) => saveEvent(values, removedPosterPaths),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["events", site] });
+    },
+  });
+}
+
+export function useUpdateEventStatus(site: SiteKey) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, status }: { id: string; status: EventStatus }) =>
+      updateEventStatus(id, site, status),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["events", site] });
     },

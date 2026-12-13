@@ -15,7 +15,7 @@ export default async function SiteEventsPage({
   if (!isValidSite(site)) notFound();
 
   const [profile, initialEvents] = await Promise.all([
-    requireRole(["admin", "pr"]),
+    requireRole(["admin", "pr", "tech", "finance", "member"]),
     fetchEvents(site),
   ]);
 

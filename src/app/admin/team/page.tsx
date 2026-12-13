@@ -10,5 +10,5 @@ export default async function AdminTeamPage() {
     fetchTeamMembers(),
   ]);
 
-  return <TeamManager currentUserId={profile.id} initialMembers={members} />;
+  return <TeamManager profile={profile} initialMembers={members} />;
 }

@@ -2,7 +2,26 @@ import { z } from "zod";
 
 export const siteSchema = z.enum(["iste", "athena"]);
 export const eventStatusSchema = z.enum(["ongoing", "upcoming", "past"]);
-export const roleSchema = z.enum(["admin", "pr"]);
+export const roleSchema = z.enum(["admin", "pr", "tech", "finance", "member"]);
+
+export const QR_AMOUNTS = [700, 600, 500, 400, 300] as const;
+export type QrAmount = (typeof QR_AMOUNTS)[number];
+
+export const DEADLINE_TEAMS = [
+  "Tech",
+  "PC",
+  "PR",
+  "SR",
+  "Finance",
+  "Design",
+  "Execom Members",
+  "Registration",
+  "Leap PC",
+  "Doc",
+  "Operations",
+] as const;
+export type DeadlineTeam = (typeof DEADLINE_TEAMS)[number];
+export const deadlineTeamSchema = z.enum(DEADLINE_TEAMS);
 
 export const eventPosterSchema = z.object({
   url: z.string().min(1),
@@ -17,15 +36,17 @@ export const eventFormSchema = z.object({
   site: siteSchema,
   status: eventStatusSchema,
   title: z.string().trim().min(1, "Event title is required"),
-  description: z.string().trim().optional().default(""),
+  description: z.string().trim().min(1, "Event description is required"),
   event_date: z.string().trim().optional().default(""),
   venue: z.string().trim().optional().default(""),
+  registration_open: z.boolean().optional().default(false),
   registration_link: z
     .string()
     .trim()
     .refine((v) => !v || /^https?:\/\/.+/.test(v), "Enter a valid URL (https://...)")
     .optional()
     .default(""),
+  program_coordinators: z.array(z.string().trim()).optional().default([]),
   poster_url: z.string().nullable().optional(),
   poster_path: z.string().nullable().optional(),
   posters: z.array(eventPosterSchema).optional().default([]),
@@ -38,10 +59,18 @@ export const createMemberSchema = z.object({
   role: roleSchema,
 });
 
+export const createDeadlineSchema = z.object({
+  event_title: z.string().trim().min(1, "Event name is required"),
+  team: deadlineTeamSchema,
+  task_title: z.string().trim().min(1, "Deadline task is required"),
+  due_date: z.string().trim().min(1, "Due date is required"),
+});
+
 export type UserRole = z.infer<typeof roleSchema>;
 export type EventStatus = z.infer<typeof eventStatusSchema>;
 export type EventFormValues = z.infer<typeof eventFormSchema>;
 export type CreateMemberValues = z.infer<typeof createMemberSchema>;
+export type CreateDeadlineValues = z.infer<typeof createDeadlineSchema>;
 
 export interface EventRow {
   id: string;
@@ -51,7 +80,9 @@ export interface EventRow {
   description: string | null;
   event_date: string | null;
   venue: string | null;
+  registration_open: boolean;
   registration_link: string | null;
+  program_coordinators: string[];
   poster_url: string | null;
   poster_path: string | null;
   posters: EventPoster[];
@@ -66,4 +97,25 @@ export interface ProfileRow {
   email: string;
   role: UserRole;
   created_at: string;
+}
+
+export interface MembershipQrRow {
+  amount: QrAmount;
+  image_url: string | null;
+  image_path: string | null;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface DeadlineRow {
+  id: string;
+  event_title: string;
+  team: DeadlineTeam;
+  task_title: string;
+  due_date: string;
+  status_note: string;
+  updated_by: string | null;
+  updated_by_name: string | null;
+  created_at: string;
+  updated_at: string;
 }

@@ -1,0 +1,454 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, ImageIcon, TrashIcon, UploadIcon } from "@/components/icons";
+import { useSaveEvent } from "@/hooks/use-events";
+import { compressPosterToWebP } from "@/lib/image";
+import { eventFormSchema, type EventPoster, type EventRow, type EventStatus } from "@/lib/schemas";
+import { SITE_CONFIG, type SiteKey } from "@/lib/site-config";
+import { createClient } from "@/lib/supabase/client";
+
+interface EventFormModalProps {
+  site: SiteKey;
+  event: EventRow | null;
+  defaultStatus: EventStatus;
+  onClose: () => void;
+}
+
+function getInitialPosters(event: EventRow | null): EventPoster[] {
+  if (!event) return [];
+  if (event.posters && event.posters.length > 0) return event.posters;
+  if (event.poster_url) {
+    return [{ url: event.poster_url, path: event.poster_path ?? "", label: "" }];
+  }
+  return [];
+}
+
+export function EventFormModal({ site, event, defaultStatus, onClose }: EventFormModalProps) {
+  const isEditing = Boolean(event);
+  const saveMutation = useSaveEvent(site);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [title, setTitle] = useState(event?.title ?? "");
+  const [description, setDescription] = useState(event?.description ?? "");
+  const [eventDate, setEventDate] = useState(event?.event_date ?? "");
+  const [venue, setVenue] = useState(event?.venue ?? "");
+  const [registrationLink, setRegistrationLink] = useState(event?.registration_link ?? "");
+  const [status, setStatus] = useState<EventStatus>(event?.status ?? defaultStatus);
+  const [posters, setPosters] = useState<EventPoster[]>(() => getInitialPosters(event));
+
+  const initialPathsRef = useRef<Set<string>>(
+    new Set(getInitialPosters(event).map((p) => p.path).filter(Boolean)),
+  );
+  const sessionUploadedPathsRef = useRef<string[]>([]);
+  const [removedOriginalPaths, setRemovedOriginalPaths] = useState<string[]>([]);
+
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") handleCancel();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleCancel() {
+    // Clean up any newly uploaded files from this modal session that weren't saved
+    const unsaved = sessionUploadedPathsRef.current.filter(
+      (p) => !initialPathsRef.current.has(p),
+    );
+    if (unsaved.length > 0) {
+      const supabase = createClient();
+      await supabase.storage.from("event-posters").remove(unsaved);
+    }
+    onClose();
+  }
+
+  async function handleFilesSelect(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList).filter((f) => f.type.startsWith("image/"));
+    if (files.length === 0) {
+      setError("Please select valid image files.");
+      return;
+    }
+
+    setError(null);
+    setUploading(true);
+
+    try {
+      const supabase = createClient();
+      const folder = SITE_CONFIG[site].storageFolder;
+
+      const uploaded = await Promise.all(
+        files.map(async (file) => {
+          const webpBlob = await compressPosterToWebP(file, 1600);
+          const newPath = `${folder}/${crypto.randomUUID()}.webp`;
+
+          const { error: uploadError } = await supabase.storage
+            .from("event-posters")
+            .upload(newPath, webpBlob, { contentType: "image/webp", upsert: false });
+
+          if (uploadError) throw new Error(uploadError.message);
+
+          sessionUploadedPathsRef.current.push(newPath);
+          const { data: urlData } = supabase.storage.from("event-posters").getPublicUrl(newPath);
+          return { url: urlData.publicUrl, path: newPath, label: "" } satisfies EventPoster;
+        }),
+      );
+
+      setPosters((prev) => [...prev, ...uploaded]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to upload images.");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function handleRemovePoster(index: number) {
+    const target = posters[index];
+    if (!target) return;
+
+    setPosters((prev) => prev.filter((_, i) => i !== index));
+
+    if (target.path) {
+      if (initialPathsRef.current.has(target.path)) {
+        setRemovedOriginalPaths((prev) => [...prev, target.path]);
+      } else {
+        const supabase = createClient();
+        await supabase.storage.from("event-posters").remove([target.path]);
+        sessionUploadedPathsRef.current = sessionUploadedPathsRef.current.filter(
+          (p) => p !== target.path,
+        );
+      }
+    }
+  }
+
+  function handleMovePoster(index: number, direction: -1 | 1) {
+    const nextIndex = index + direction;
+    if (nextIndex < 0 || nextIndex >= posters.length) return;
+    setPosters((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(nextIndex, 0, item);
+      return copy;
+    });
+  }
+
+  function handleLabelChange(index: number, label: string) {
+    setPosters((prev) => prev.map((p, i) => (i === index ? { ...p, label } : p)));
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+
+    const primary = posters[0] ?? null;
+    const candidate = {
+      id: event?.id,
+      site,
+      status,
+      title,
+      description,
+      event_date: eventDate,
+      venue,
+      registration_link: registrationLink,
+      poster_url: primary?.url ?? null,
+      poster_path: primary?.path || null,
+      posters,
+    };
+
+    const parsed = eventFormSchema.safeParse(candidate);
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "Please check the form fields.");
+      return;
+    }
+
+    try {
+      await saveMutation.mutateAsync({
+        values: parsed.data,
+        removedPosterPaths: removedOriginalPaths,
+      });
+      sessionUploadedPathsRef.current = [];
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save event.");
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="event-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleCancel();
+      }}
+      className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px] flex items-end md:items-center justify-center md:p-6"
+    >
+      <div className="w-full h-[94dvh] md:h-auto md:max-h-[90vh] md:max-w-4xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-xl md:rounded-lg shadow-xl flex flex-col overflow-hidden">
+        <header className="px-5 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <h2 id="event-modal-title" className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+              {isEditing ? "Edit Event" : "New Event"}
+            </h2>
+            <span className="inline-flex items-center rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 px-2 py-0.5 text-xs font-medium">
+              {SITE_CONFIG[site].label}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCancel}
+            aria-label="Close dialog"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-md text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            <CloseIcon className="w-4 h-4" />
+          </button>
+        </header>
+
+        <form id="event-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 grid grid-cols-1 md:grid-cols-12 gap-6">
+          {error && (
+            <div className="md:col-span-12 rounded-md bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 px-3 py-2 text-xs font-medium">
+              {error}
+            </div>
+          )}
+
+          {/* Left: Posters & Guidelines Gallery */}
+          <div className="md:col-span-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Posters &amp; Guidelines ({posters.length})
+              </span>
+              <span className="text-[11px] text-zinc-400">
+                First image is the cover
+              </span>
+            </div>
+
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                handleFilesSelect(e.dataTransfer.files);
+              }}
+              className="rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50/70 dark:bg-zinc-950/50 p-4 flex flex-col items-center justify-center gap-2 text-center"
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="sr-only"
+                onChange={(e) => handleFilesSelect(e.target.files)}
+              />
+              <div className="w-8 h-8 rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-zinc-500">
+                <UploadIcon className="w-4 h-4" />
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="text-xs font-medium text-zinc-900 dark:text-zinc-100 hover:underline disabled:opacity-50"
+                >
+                  {uploading ? "Compressing & uploading..." : "Upload poster or guideline images"}
+                </button>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Select multiple images or drag &amp; drop. Auto-compressed to WebP.
+                </p>
+              </div>
+            </div>
+
+            {posters.length === 0 ? (
+              <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/40 aspect-video flex flex-col items-center justify-center gap-1.5 text-zinc-400">
+                <ImageIcon className="w-5 h-5" />
+                <span className="text-xs">No images added yet</span>
+              </div>
+            ) : (
+              <ul className="flex flex-col gap-2.5">
+                {posters.map((poster, index) => (
+                  <li
+                    key={`${poster.path || poster.url}-${index}`}
+                    className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-2 flex items-center gap-3"
+                  >
+                    <div className="relative w-20 aspect-video rounded overflow-hidden bg-zinc-100 dark:bg-zinc-800 shrink-0">
+                      <img
+                        src={poster.url}
+                        alt={poster.label || `Poster ${index + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      {index === 0 && (
+                        <span className="absolute top-1 left-1 rounded bg-zinc-900/85 text-white px-1.5 py-0.5 text-[10px] font-medium leading-none">
+                          Cover
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                      <input
+                        type="text"
+                        value={poster.label ?? ""}
+                        onChange={(e) => handleLabelChange(index, e.target.value)}
+                        placeholder={index === 0 ? "Label (e.g. Main Poster)" : "Label (e.g. Guidelines)"}
+                        maxLength={60}
+                        className="w-full h-7 rounded border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 px-2 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                      />
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={index === 0}
+                            onClick={() => handleMovePoster(index, -1)}
+                            aria-label="Move earlier"
+                            className="inline-flex items-center justify-center w-6 h-6 rounded border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30"
+                          >
+                            <ChevronLeftIcon className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={index === posters.length - 1}
+                            onClick={() => handleMovePoster(index, 1)}
+                            aria-label="Move later"
+                            className="inline-flex items-center justify-center w-6 h-6 rounded border border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30"
+                          >
+                            <ChevronRightIcon className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePoster(index)}
+                          aria-label="Remove image"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-red-600 dark:text-red-400 hover:underline px-1.5 py-0.5"
+                        >
+                          <TrashIcon className="w-3 h-3" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Right: Event Details */}
+          <div className="md:col-span-7 flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="event-title" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Event Title
+              </label>
+              <input
+                id="event-title"
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. HackSprint 24h"
+                className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="event-details" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Description
+              </label>
+              <textarea
+                id="event-details"
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Brief overview, tracks, or highlights..."
+                className="w-full rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="event-date" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Date &amp; Time
+                </label>
+                <input
+                  id="event-date"
+                  type="text"
+                  value={eventDate}
+                  onChange={(e) => setEventDate(e.target.value)}
+                  placeholder="Dec 8 – Dec 9, 2026"
+                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 tabular-nums focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="event-venue" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Venue
+                </label>
+                <input
+                  id="event-venue"
+                  type="text"
+                  value={venue}
+                  onChange={(e) => setVenue(e.target.value)}
+                  placeholder="Main Engineering Block"
+                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="event-link" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Registration Link
+                </label>
+                <input
+                  id="event-link"
+                  type="url"
+                  value={registrationLink}
+                  onChange={(e) => setRegistrationLink(e.target.value)}
+                  placeholder="https://iste.campus.edu/event"
+                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="event-status" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Status
+                </label>
+                <select
+                  id="event-status"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as EventStatus)}
+                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                >
+                  <option value="ongoing">Ongoing</option>
+                  <option value="upcoming">Upcoming</option>
+                  <option value="past">Past</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </form>
+
+        <footer className="px-5 py-3.5 bg-zinc-50 dark:bg-zinc-950/60 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-end gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleCancel}
+            className="h-9 inline-flex items-center justify-center rounded-md bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 px-4 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="submit"
+            form="event-form"
+            disabled={saveMutation.isPending || uploading}
+            className="h-9 inline-flex items-center justify-center rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-4 text-sm font-medium hover:opacity-90 disabled:opacity-50"
+          >
+            {saveMutation.isPending ? "Saving..." : isEditing ? "Save changes" : "Create event"}
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}

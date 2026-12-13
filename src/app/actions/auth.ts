@@ -36,13 +36,13 @@ function getTrustedOrigin(): string {
 export async function signInWithIdentifier(identifier: string, password: string) {
   const email = await resolveEmail(identifier);
   if (!email) {
-    return { error: "Invalid username or email." };
+    return { error: "Invalid username, email, or password." };
   }
 
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) {
-    return { error: error.message };
+    return { error: "Invalid username, email, or password." };
   }
 
   return { error: null };
@@ -51,7 +51,7 @@ export async function signInWithIdentifier(identifier: string, password: string)
 export async function sendPasswordReset(identifier: string) {
   const email = await resolveEmail(identifier);
   if (!email) {
-    return { error: "No account found for that username or email." };
+    return { error: null };
   }
 
   try {

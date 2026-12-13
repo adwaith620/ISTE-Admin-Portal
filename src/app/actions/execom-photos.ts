@@ -1,9 +1,18 @@
 "use server";
 
+import { z } from "zod";
 import { requireRole } from "@/lib/auth";
 import { mutatePrivateJson, readPrivateJson } from "@/lib/portal-storage";
 import { triggerSiteRevalidation } from "@/lib/revalidate";
 import { createClient } from "@/lib/supabase/server";
+
+const execomUpdateSchema = z.array(
+  z.object({
+    id: z.number().int().positive(),
+    imageUrl: z.string().url(),
+    imagePath: z.string().regex(/^execom\/\d+-[a-f0-9-]+\.webp$/i, "Invalid execom image path"),
+  }),
+).min(1).max(100);
 
 export type ExecomSeniority = "senior" | "junior" | "faculty";
 
@@ -101,6 +110,14 @@ export async function pushExecomPhotoChanges(
   }[],
 ): Promise<ExecomMemberPhoto[]> {
   await requireRole(["admin", "tech", "tech-head"], { redirectOnFail: false });
+  const parsedUpdates = execomUpdateSchema.parse(updates);
+  const supabaseBase = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, "");
+  const expectedPrefix = `${supabaseBase}/storage/v1/object/public/event-posters/`;
+  for (const u of parsedUpdates) {
+    if (!supabaseBase || !u.imageUrl.startsWith(`${expectedPrefix}${u.imagePath}`)) {
+      throw new Error("Invalid execom image URL.");
+    }
+  }
 
   const oldPaths = await mutatePrivateJson<ExecomMemberPhoto[], string[]>(
     EXECOM_PHOTOS_PATH,
@@ -111,7 +128,7 @@ export async function pushExecomPhotoChanges(
       const byId = new Map<number, ExecomMemberPhoto>(base.map((m) => [m.id, m]));
       const obsolete: string[] = [];
 
-      for (const item of updates) {
+      for (const item of parsedUpdates) {
         const existing =
           byId.get(item.id) ?? DEFAULT_EXECOM_MEMBERS.find((m) => m.id === item.id);
         if (!existing) continue;

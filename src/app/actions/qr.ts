@@ -1,10 +1,26 @@
 "use server";
 
+import { z } from "zod";
 import { requireRole } from "@/lib/auth";
 import { mutatePrivateJson, readPrivateJson } from "@/lib/portal-storage";
 import { triggerSiteRevalidation } from "@/lib/revalidate";
 import { QR_AMOUNTS, type MembershipQrRow, type QrAmount } from "@/lib/schemas";
 import { createClient } from "@/lib/supabase/server";
+
+const qrUpdateSchema = z.array(
+  z.object({
+    amount: z.union([
+      z.literal(700),
+      z.literal(600),
+      z.literal(500),
+      z.literal(400),
+      z.literal(300),
+    ]),
+    imageUrl: z.string().url(),
+    imagePath: z.string().regex(/^qr\/(700|600|500|400|300)-[a-f0-9-]+\.jpg$/i, "Invalid QR image path"),
+    oldImagePath: z.string().nullable().optional(),
+  }),
+).min(1).max(5);
 
 const QR_FALLBACK_PATH = "membership_qrs.json";
 
@@ -81,12 +97,26 @@ export async function pushMembershipQrChanges(
   }[],
 ): Promise<MembershipQrRow[]> {
   const profile = await requireRole(["admin", "tech", "tech-head"], { redirectOnFail: false });
+  const parsedUpdates = qrUpdateSchema.parse(updates);
+  const supabaseBase = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, "");
+  const expectedPrefix = `${supabaseBase}/storage/v1/object/public/event-posters/`;
+  for (const u of parsedUpdates) {
+    if (!supabaseBase || !u.imageUrl.startsWith(`${expectedPrefix}${u.imagePath}`)) {
+      throw new Error("Invalid QR image URL.");
+    }
+  }
   const supabase = await createClient();
 
   let usedFallback = false;
   const pathsToDelete: string[] = [];
 
-  for (const item of updates) {
+  for (const item of parsedUpdates) {
+    const { data: existingDb } = await supabase
+      .from("membership_qrs")
+      .select("image_path")
+      .eq("amount", item.amount)
+      .maybeSingle();
+
     const { error } = await supabase
       .from("membership_qrs")
       .upsert(
@@ -107,8 +137,9 @@ export async function pushMembershipQrChanges(
       throw new Error(error.message);
     }
 
-    if (item.oldImagePath && item.oldImagePath !== item.imagePath) {
-      pathsToDelete.push(item.oldImagePath);
+    const dbOldPath = (existingDb as { image_path?: string | null } | null)?.image_path;
+    if (dbOldPath && dbOldPath !== item.imagePath) {
+      pathsToDelete.push(dbOldPath);
     }
   }
 
@@ -124,9 +155,9 @@ export async function pushMembershipQrChanges(
           ]),
         );
         const obsolete: string[] = [];
-        for (const item of updates) {
+        for (const item of parsedUpdates) {
           const prevRow = map.get(item.amount);
-          const oldPath = item.oldImagePath ?? prevRow?.image_path ?? null;
+          const oldPath = prevRow?.image_path ?? null;
           if (oldPath && oldPath !== item.imagePath) {
             obsolete.push(oldPath);
           }

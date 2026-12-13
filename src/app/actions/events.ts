@@ -84,6 +84,7 @@ export async function updateEventStatus(
     .from("events")
     .update({ status, updated_by: profile.id })
     .eq("id", id)
+    .eq("site", site)
     .select("*")
     .single();
 
@@ -195,9 +196,10 @@ export async function deleteEvent(id: string, site: SiteKey): Promise<void> {
     .from("events")
     .select("*")
     .eq("id", id)
+    .eq("site", site)
     .maybeSingle();
 
-  const { error } = await supabase.from("events").delete().eq("id", id);
+  const { error } = await supabase.from("events").delete().eq("id", id).eq("site", site);
   if (error) throw new Error(error.message);
 
   if (existing) {

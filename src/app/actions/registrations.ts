@@ -1,7 +1,24 @@
 "use server";
 
+import { z } from "zod";
 import { requireRole } from "@/lib/auth";
 import { mutatePrivateJson, readPrivateJson, writePrivateJson } from "@/lib/portal-storage";
+
+const registrationsSheetSchema = z.object({
+  reportDate: z.string().trim().min(1).max(32),
+  rows: z
+    .array(
+      z.object({
+        department: z.string().trim().min(1).max(60),
+        year1: z.number().int().min(0).max(100_000),
+        year2: z.number().int().min(0).max(100_000),
+        year3: z.number().int().min(0).max(100_000),
+        year4: z.number().int().min(0).max(100_000),
+      }),
+    )
+    .min(1)
+    .max(50),
+});
 
 export interface RegistrationDeptRow {
   department: string;
@@ -114,15 +131,16 @@ export async function saveRegistrationsSheet(
   sheet: RegistrationsSheet,
 ): Promise<RegistrationsSheet> {
   await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
+  const parsed = registrationsSheetSchema.parse(sheet);
 
   const sanitized: RegistrationsSheet = {
-    reportDate: sheet.reportDate.trim() || DEFAULT_SHEET.reportDate,
-    rows: sheet.rows.map((r) => ({
-      department: r.department.trim(),
-      year1: Math.max(0, Math.floor(Number(r.year1) || 0)),
-      year2: Math.max(0, Math.floor(Number(r.year2) || 0)),
-      year3: Math.max(0, Math.floor(Number(r.year3) || 0)),
-      year4: Math.max(0, Math.floor(Number(r.year4) || 0)),
+    reportDate: parsed.reportDate || DEFAULT_SHEET.reportDate,
+    rows: parsed.rows.map((r) => ({
+      department: r.department,
+      year1: r.year1,
+      year2: r.year2,
+      year3: r.year3,
+      year4: r.year4,
     })),
   };
 
@@ -146,6 +164,7 @@ export async function syncIsteRegistrationsFromMembership(): Promise<{
   const res = await fetch(`${baseUrl}/api/getmembers`, {
     method: "GET",
     cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
   });
 
   if (!res.ok) {

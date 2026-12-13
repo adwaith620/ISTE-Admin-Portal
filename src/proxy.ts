@@ -6,7 +6,9 @@ export async function proxy(request: NextRequest) {
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) return response;
+  if (!url || !anonKey) {
+    return new NextResponse("Authentication service is not configured.", { status: 500 });
+  }
 
   const supabase = createServerClient(url, anonKey, {
     cookies: {

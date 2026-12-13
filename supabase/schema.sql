@@ -364,7 +364,7 @@ create policy "Team delete event posters"
     and public.current_user_role() in ('admin', 'pr', 'pr-head')
   );
 
--- Membership QR images (qr/): admin, tech, tech-head only
+-- Membership QR & Execom images (qr/, execom/): admin, tech, tech-head only
 drop policy if exists "Tech upload membership qrs" on storage.objects;
 create policy "Tech upload membership qrs"
   on storage.objects
@@ -372,7 +372,7 @@ create policy "Tech upload membership qrs"
   to authenticated
   with check (
     bucket_id = 'event-posters'
-    and (storage.foldername(name))[1] = 'qr'
+    and (storage.foldername(name))[1] in ('qr', 'execom')
     and public.current_user_role() in ('admin', 'tech', 'tech-head')
   );
 
@@ -383,12 +383,12 @@ create policy "Tech update membership qrs"
   to authenticated
   using (
     bucket_id = 'event-posters'
-    and (storage.foldername(name))[1] = 'qr'
+    and (storage.foldername(name))[1] in ('qr', 'execom')
     and public.current_user_role() in ('admin', 'tech', 'tech-head')
   )
   with check (
     bucket_id = 'event-posters'
-    and (storage.foldername(name))[1] = 'qr'
+    and (storage.foldername(name))[1] in ('qr', 'execom')
     and public.current_user_role() in ('admin', 'tech', 'tech-head')
   );
 
@@ -399,6 +399,6 @@ create policy "Tech delete membership qrs"
   to authenticated
   using (
     bucket_id = 'event-posters'
-    and (storage.foldername(name))[1] = 'qr'
+    and (storage.foldername(name))[1] in ('qr', 'execom')
     and public.current_user_role() in ('admin', 'tech', 'tech-head')
   );

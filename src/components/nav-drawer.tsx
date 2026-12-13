@@ -9,6 +9,7 @@ import {
   CalendarIcon,
   ClockIcon,
   CloseIcon,
+  ImageIcon,
   LogOutIcon,
   MenuIcon,
   QrCodeIcon,
@@ -58,6 +59,14 @@ const NAV_ITEMS: NavItem[] = [
     href: "/admin/qr",
     matchPrefix: "/admin/qr",
     icon: QrCodeIcon,
+    allowedRoles: ["admin", "tech", "tech-head"],
+  },
+  {
+    label: "Execom Photos",
+    badge: "Tech",
+    href: "/admin/execom-photos",
+    matchPrefix: "/admin/execom-photos",
+    icon: ImageIcon,
     allowedRoles: ["admin", "tech", "tech-head"],
   },
   {

@@ -16,15 +16,13 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   "sr-head": "SR Head",
   design: "Design",
   "design-head": "Design Head",
-  execom: "Execom",
-  "execom-head": "Execom Head",
+  execom: "Execom Member",
   "leap-pc": "Leap PC",
   "leap-pc-head": "Leap PC Head",
   doc: "Doc",
   "doc-head": "Doc Head",
   operations: "Operations",
   "operations-head": "Operations Head",
-  member: "Member",
 };
 
 const ROLE_TO_TEAM: Partial<Record<UserRole, DeadlineTeam>> = {
@@ -43,7 +41,6 @@ const ROLE_TO_TEAM: Partial<Record<UserRole, DeadlineTeam>> = {
   design: "Design",
   "design-head": "Design",
   execom: "Execom Members",
-  "execom-head": "Execom Members",
   "leap-pc": "Leap PC",
   "leap-pc-head": "Leap PC",
   doc: "Doc",

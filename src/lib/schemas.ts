@@ -20,14 +20,12 @@ export const USER_ROLES = [
   "design",
   "design-head",
   "execom",
-  "execom-head",
   "leap-pc",
   "leap-pc-head",
   "doc",
   "doc-head",
   "operations",
   "operations-head",
-  "member",
 ] as const;
 
 export const roleSchema = z.enum(USER_ROLES);

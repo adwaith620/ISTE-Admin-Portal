@@ -18,11 +18,10 @@ create table if not exists public.profiles (
     'pc', 'pc-head',
     'sr', 'sr-head',
     'design', 'design-head',
-    'execom', 'execom-head',
+    'execom',
     'leap-pc', 'leap-pc-head',
     'doc', 'doc-head',
-    'operations', 'operations-head',
-    'member'
+    'operations', 'operations-head'
   )) default 'pr',
   created_at timestamptz not null default now()
 );
@@ -38,11 +37,10 @@ alter table public.profiles
     'pc', 'pc-head',
     'sr', 'sr-head',
     'design', 'design-head',
-    'execom', 'execom-head',
+    'execom',
     'leap-pc', 'leap-pc-head',
     'doc', 'doc-head',
-    'operations', 'operations-head',
-    'member'
+    'operations', 'operations-head'
   ));
 
 -- 2. Events Table

@@ -127,39 +127,48 @@ export function RegistrationsBoard({
         <section className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
           <div className="px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 flex items-center justify-center">
             {editing ? (
-              <div className="flex items-center gap-1.5" aria-label="Report date">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={2}
-                  aria-label="Day"
-                  placeholder="DD"
-                  value={dateDay}
-                  onChange={(e) => updateReportDate("day", e.target.value)}
-                  className="h-7 w-10 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
-                />
-                <span className="text-zinc-400 text-xs font-semibold">/</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={2}
-                  aria-label="Month"
-                  placeholder="MM"
-                  value={dateMonth}
-                  onChange={(e) => updateReportDate("month", e.target.value)}
-                  className="h-7 w-10 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
-                />
-                <span className="text-zinc-400 text-xs font-semibold">/</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={4}
-                  aria-label="Year"
-                  placeholder="YYYY"
-                  value={dateYear}
-                  onChange={(e) => updateReportDate("year", e.target.value)}
-                  className="h-7 w-14 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
-                />
+              <div className="flex items-end gap-1.5" aria-label="Report date">
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[10px] font-medium text-zinc-400">DD</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={2}
+                    aria-label="Day"
+                    placeholder="DD"
+                    value={dateDay}
+                    onChange={(e) => updateReportDate("day", e.target.value)}
+                    className="h-7 w-10 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  />
+                </div>
+                <span className="text-zinc-400 text-xs font-semibold pb-1">/</span>
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[10px] font-medium text-zinc-400">MM</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={2}
+                    aria-label="Month"
+                    placeholder="MM"
+                    value={dateMonth}
+                    onChange={(e) => updateReportDate("month", e.target.value)}
+                    className="h-7 w-10 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  />
+                </div>
+                <span className="text-zinc-400 text-xs font-semibold pb-1">/</span>
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[10px] font-medium text-zinc-400">YYYY</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    aria-label="Year"
+                    placeholder="YYYY"
+                    value={dateYear}
+                    onChange={(e) => updateReportDate("year", e.target.value)}
+                    className="h-7 w-14 text-center rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  />
+                </div>
               </div>
             ) : (
               <span className="text-xs font-semibold tracking-wide tabular-nums text-zinc-900 dark:text-zinc-100">

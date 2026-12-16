@@ -103,7 +103,7 @@ function buildEmptyRows(): RegistrationDeptRow[] {
 export async function fetchLiveMembershipData(): Promise<LiveMembershipData> {
   await requireRole(ROLE_GROUPS.REG, { redirectOnFail: false });
 
-  const baseUrl = (process.env.MEMBERSHIP_API_URL || MEMBERSHIP_API_BASE).replace(/\/+$/, "");
+  const baseUrl = MEMBERSHIP_API_BASE.replace(/\/+$/, "");
   const now = new Date();
 
   try {

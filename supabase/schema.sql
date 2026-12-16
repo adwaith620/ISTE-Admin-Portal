@@ -202,11 +202,34 @@ create trigger trg_event_deadlines_protect_fields
 before update on public.event_deadlines
 for each row execute function public.protect_deadline_fields();
 
--- 5. Row Level Security (RLS)
+-- 5. Execom Members Table
+create table if not exists public.execom_members (
+  id bigserial primary key,
+  name text not null,
+  position text not null,
+  seniority text not null check (seniority in ('senior', 'junior', 'faculty')),
+  image_url text not null,
+  image_path text,
+  updated_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists trg_execom_members_updated_at on public.execom_members;
+create trigger trg_execom_members_updated_at
+before update on public.execom_members
+for each row execute function public.set_updated_at();
+
+-- 6. Row Level Security (RLS)
 alter table public.profiles enable row level security;
 alter table public.events enable row level security;
 alter table public.membership_qrs enable row level security;
 alter table public.event_deadlines enable row level security;
+alter table public.execom_members enable row level security;
+
+grant select on public.execom_members to anon, authenticated;
+grant insert, update, delete on public.execom_members to authenticated;
+grant usage, select on sequence public.execom_members_id_seq to authenticated;
 
 -- Profiles RLS: admin has full access; users can read only their own profile
 drop policy if exists "Admins full access on profiles" on public.profiles;
@@ -224,7 +247,7 @@ create policy "Users read own profile"
   to authenticated
   using (auth.uid() = id);
 
--- Events RLS: public read; admin, pr, pr-head can insert/update/delete
+-- Events RLS: public read; admin, pr, pr-head, tech, tech-head can insert/update/delete
 drop policy if exists "Public read events" on public.events;
 create policy "Public read events"
   on public.events
@@ -237,8 +260,24 @@ create policy "Team manage events"
   on public.events
   for all
   to authenticated
-  using (public.current_user_role() in ('admin', 'pr', 'pr-head'))
-  with check (public.current_user_role() in ('admin', 'pr', 'pr-head'));
+  using (public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head'))
+  with check (public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head'));
+
+-- Execom Members RLS: public read; admin, tech, tech-head can manage
+drop policy if exists "Public read execom members" on public.execom_members;
+create policy "Public read execom members"
+  on public.execom_members
+  for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Tech and Admin manage execom members" on public.execom_members;
+create policy "Tech and Admin manage execom members"
+  on public.execom_members
+  for all
+  to authenticated
+  using (public.current_user_role() in ('admin', 'tech', 'tech-head'))
+  with check (public.current_user_role() in ('admin', 'tech', 'tech-head'));
 
 -- Membership QRs RLS: public read; admin, tech, tech-head can manage
 drop policy if exists "Public read membership qrs" on public.membership_qrs;
@@ -328,7 +367,7 @@ create policy "Public read event posters"
   to public
   using (bucket_id = 'event-posters');
 
--- Event posters (iste, athena): admin, pr, pr-head only
+-- Event posters (iste, athena): admin, pr, pr-head, tech, tech-head
 drop policy if exists "Team upload event posters" on storage.objects;
 create policy "Team upload event posters"
   on storage.objects
@@ -337,7 +376,7 @@ create policy "Team upload event posters"
   with check (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr', 'pr-head')
+    and public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head')
   );
 
 drop policy if exists "Team update event posters" on storage.objects;
@@ -348,12 +387,12 @@ create policy "Team update event posters"
   using (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr', 'pr-head')
+    and public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head')
   )
   with check (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr', 'pr-head')
+    and public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head')
   );
 
 drop policy if exists "Team delete event posters" on storage.objects;
@@ -364,7 +403,7 @@ create policy "Team delete event posters"
   using (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr', 'pr-head')
+    and public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head')
   );
 
 -- Membership QR & Execom images (qr/, execom/): admin, tech, tech-head only

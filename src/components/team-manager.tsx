@@ -6,9 +6,11 @@ import { createTeamMember, deleteTeamMember, updateMemberRole } from "@/app/acti
 import { ArrowLeftIcon, CloseIcon } from "@/components/icons";
 import { NavDrawer } from "@/components/nav-drawer";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { R } from "@/lib/constants";
 import { ROLE_LABELS } from "@/lib/roles";
 import { createMemberSchema, USER_ROLES, type ProfileRow, type UserRole } from "@/lib/schemas";
 
+/** Generates a random 12-character initial password for new members. */
 function generatePassword(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$";
   const bytes = new Uint32Array(12);
@@ -30,7 +32,7 @@ export function TeamManager({
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<UserRole>("pr");
+  const [role, setRole] = useState<UserRole>(R.pr);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -52,7 +54,7 @@ export function TeamManager({
       setUsername("");
       setEmail("");
       setPassword(generatePassword());
-      setRole("pr");
+      setRole(R.pr);
       setMobileAddOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create member.");
@@ -274,7 +276,7 @@ export function TeamManager({
                         ) : (
                           <span
                             className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${
-                              member.role === "admin"
+                              member.role === R.a
                                 ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
                                 : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
                             }`}
@@ -326,7 +328,7 @@ export function TeamManager({
                     </div>
                     <span
                       className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium shrink-0 ${
-                        member.role === "admin"
+                        member.role === R.a
                           ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
                           : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
                       }`}

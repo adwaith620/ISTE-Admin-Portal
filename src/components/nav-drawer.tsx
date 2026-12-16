@@ -16,6 +16,7 @@ import {
   UsersIcon,
   WalletIcon,
 } from "@/components/icons";
+import { ROLE_GROUPS } from "@/lib/constants";
 import { ROLE_LABELS } from "@/lib/roles";
 import type { ProfileRow, UserRole } from "@/lib/schemas";
 
@@ -31,11 +32,11 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   {
     label: "Events",
-    badge: "PR",
+    badge: "PR · Tech",
     href: "/iste/events",
     matchPrefix: "/iste/events",
     icon: CalendarIcon,
-    allowedRoles: ["admin", "pr", "pr-head"],
+    allowedRoles: ROLE_GROUPS.EVENTS,
   },
   {
     label: "Member Access",
@@ -43,7 +44,7 @@ const NAV_ITEMS: NavItem[] = [
     href: "/admin/team",
     matchPrefix: "/admin/team",
     icon: UsersIcon,
-    allowedRoles: ["admin"],
+    allowedRoles: ROLE_GROUPS.ADMIN,
   },
   {
     label: "Finance",
@@ -51,7 +52,7 @@ const NAV_ITEMS: NavItem[] = [
     href: "/admin/finance",
     matchPrefix: "/admin/finance",
     icon: WalletIcon,
-    allowedRoles: ["admin", "finance", "finance-head"],
+    allowedRoles: ROLE_GROUPS.FINANCE,
   },
   {
     label: "QR Updation",
@@ -59,7 +60,7 @@ const NAV_ITEMS: NavItem[] = [
     href: "/admin/qr",
     matchPrefix: "/admin/qr",
     icon: QrCodeIcon,
-    allowedRoles: ["admin", "tech", "tech-head"],
+    allowedRoles: ROLE_GROUPS.TECH,
   },
   {
     label: "Execom Photos",
@@ -67,7 +68,7 @@ const NAV_ITEMS: NavItem[] = [
     href: "/admin/execom-photos",
     matchPrefix: "/admin/execom-photos",
     icon: ImageIcon,
-    allowedRoles: ["admin", "tech", "tech-head"],
+    allowedRoles: ROLE_GROUPS.TECH,
   },
   {
     label: "Registrations",
@@ -75,7 +76,7 @@ const NAV_ITEMS: NavItem[] = [
     href: "/admin/registrations",
     matchPrefix: "/admin/registrations",
     icon: UsersIcon,
-    allowedRoles: ["admin", "reg", "reg-head"],
+    allowedRoles: ROLE_GROUPS.REG,
   },
   {
     label: "Deadlines",

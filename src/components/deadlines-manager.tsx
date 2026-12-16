@@ -10,6 +10,7 @@ import {
 import { CalendarDateInput } from "@/components/date-time-picker";
 import { PlusIcon, TrashIcon } from "@/components/icons";
 import { PortalHeader } from "@/components/portal-header";
+import { R } from "@/lib/constants";
 import { canAssignDeadlines, getRoleTeam, isHeadRole } from "@/lib/roles";
 import {
   createDeadlineSchema,
@@ -19,6 +20,7 @@ import {
   type ProfileRow,
 } from "@/lib/schemas";
 
+/** Computes elapsed percentage and overdue label for a deadline card. */
 function getDeadlineMeter(createdAt: string, dueDateStr: string): {
   pct: number;
   overdue: boolean;
@@ -68,7 +70,7 @@ export function DeadlinesManager({
   profile: ProfileRow;
   initialDeadlines: DeadlineRow[];
 }) {
-  const isAdmin = profile.role === "admin";
+  const isAdmin = profile.role === R.a;
   const isHead = isHeadRole(profile.role);
   const canCreate = canAssignDeadlines(profile.role);
   const myTeam = getRoleTeam(profile.role);

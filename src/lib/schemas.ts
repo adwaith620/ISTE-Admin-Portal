@@ -1,54 +1,35 @@
 import { z } from "zod";
+import {
+  DEADLINE_TEAMS,
+  EVENT_STATUSES,
+  EXECOM_SENIORITIES,
+  QR_AMOUNTS,
+  USER_ROLES,
+  type DeadlineTeam,
+  type EventStatus,
+  type ExecomSeniority,
+  type QrAmount,
+  type UserRole,
+} from "@/lib/constants";
+
+export {
+  DEADLINE_TEAMS,
+  EVENT_STATUSES,
+  EXECOM_SENIORITIES,
+  QR_AMOUNTS,
+  USER_ROLES,
+  type DeadlineTeam,
+  type EventStatus,
+  type ExecomSeniority,
+  type QrAmount,
+  type UserRole,
+};
 
 export const siteSchema = z.enum(["iste", "athena"]);
-export const eventStatusSchema = z.enum(["ongoing", "latest", "upcoming", "past"]);
-
-export const USER_ROLES = [
-  "admin",
-  "pr",
-  "pr-head",
-  "tech",
-  "tech-head",
-  "finance",
-  "finance-head",
-  "reg",
-  "reg-head",
-  "pc",
-  "pc-head",
-  "sr",
-  "sr-head",
-  "design",
-  "design-head",
-  "execom",
-  "leap-pc",
-  "leap-pc-head",
-  "doc",
-  "doc-head",
-  "operations",
-  "operations-head",
-] as const;
-
+export const eventStatusSchema = z.enum(EVENT_STATUSES);
 export const roleSchema = z.enum(USER_ROLES);
-
-export const QR_AMOUNTS = [700, 600, 500, 400, 300] as const;
-export type QrAmount = (typeof QR_AMOUNTS)[number];
-
-export const DEADLINE_TEAMS = [
-  "Common",
-  "Tech",
-  "PC",
-  "PR",
-  "SR",
-  "Finance",
-  "Design",
-  "Execom Members",
-  "Registration",
-  "Leap PC",
-  "Doc",
-  "Operations",
-] as const;
-export type DeadlineTeam = (typeof DEADLINE_TEAMS)[number];
 export const deadlineTeamSchema = z.enum(DEADLINE_TEAMS);
+export const execomSenioritySchema = z.enum(EXECOM_SENIORITIES);
 
 export const eventPosterSchema = z.object({
   url: z
@@ -105,11 +86,18 @@ export const createDeadlineSchema = z.object({
   checklist: z.array(z.string().trim().min(1)).optional().default([]),
 });
 
-export type UserRole = z.infer<typeof roleSchema>;
-export type EventStatus = z.infer<typeof eventStatusSchema>;
+export const createExecomMemberSchema = z.object({
+  name: z.string().trim().min(1, "Member name is required").max(120),
+  position: z.string().trim().min(1, "Position is required").max(120),
+  seniority: execomSenioritySchema,
+  imageUrl: z.string().url(),
+  imagePath: z.string().regex(/^execom\/[a-z0-9-]+\.webp$/i, "Invalid execom image path"),
+});
+
 export type EventFormValues = z.infer<typeof eventFormSchema>;
 export type CreateMemberValues = z.infer<typeof createMemberSchema>;
 export type CreateDeadlineValues = z.infer<typeof createDeadlineSchema>;
+export type CreateExecomMemberValues = z.infer<typeof createExecomMemberSchema>;
 
 export interface EventRow {
   id: string;
@@ -156,6 +144,18 @@ export interface DeadlineRow {
   checklist: DeadlineChecklistItem[];
   updated_by: string | null;
   updated_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExecomMemberRow {
+  id: number;
+  name: string;
+  position: string;
+  seniority: ExecomSeniority;
+  image_url: string;
+  image_path: string | null;
+  updated_by: string | null;
   created_at: string;
   updated_at: string;
 }

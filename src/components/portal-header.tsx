@@ -6,6 +6,7 @@ import { signOutAction } from "@/app/actions/auth";
 import { ChevronDownIcon, LogOutIcon, UsersIcon } from "@/components/icons";
 import { NavDrawer } from "@/components/nav-drawer";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { R } from "@/lib/constants";
 import { ROLE_LABELS } from "@/lib/roles";
 import type { ProfileRow } from "@/lib/schemas";
 
@@ -51,7 +52,7 @@ export function PortalHeader({ profile }: { profile: ProfileRow }) {
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <ThemeToggle />
 
-          {profile.role === "admin" && (
+          {profile.role === R.a && (
             <Link
               href="/admin/team"
               className="hidden md:inline-flex items-center gap-1.5 rounded-md bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800 px-3 py-1.5 text-sm font-medium transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 dark:focus-visible:ring-zinc-100"

@@ -1,25 +1,18 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
-import { mutatePrivateJson, readPrivateJson } from "@/lib/portal-storage";
+import { DB_TABLES, R, ROLE_GROUPS, STORAGE_PATHS } from "@/lib/constants";
+import { createRecord, deleteRecord, listRecords, updateRecord } from "@/lib/crud";
 import { canAssignDeadlines, getRoleTeam, isHeadRole } from "@/lib/roles";
 import {
   createDeadlineSchema,
-  USER_ROLES,
   type CreateDeadlineValues,
   type DeadlineChecklistItem,
   type DeadlineRow,
   type ProfileRow,
 } from "@/lib/schemas";
-import { createClient } from "@/lib/supabase/server";
 
-const STORAGE_FALLBACK_PATH = "deadlines.json";
-const ALL_ROLES = [...USER_ROLES];
-
-function isMissingTableError(message: string): boolean {
-  return /Could not find the table|relation .* does not exist/i.test(message);
-}
-
+/** Ensures checklist is always an array on normalized deadline rows. */
 function normalizeDeadlineRow(row: DeadlineRow): DeadlineRow {
   return {
     ...row,
@@ -27,39 +20,29 @@ function normalizeDeadlineRow(row: DeadlineRow): DeadlineRow {
   };
 }
 
+/** Checks if the user is allowed to view or update status for a deadline row. */
 function canViewDeadline(profile: ProfileRow, row: DeadlineRow): boolean {
-  if (profile.role === "admin") return true;
+  if (profile.role === R.a) return true;
   if (row.team === "Common") return true;
   const userTeam = getRoleTeam(profile.role);
   return Boolean(userTeam && row.team === userTeam);
 }
 
-async function readFallbackDeadlines(): Promise<DeadlineRow[]> {
-  const parsed = await readPrivateJson<DeadlineRow[]>(STORAGE_FALLBACK_PATH, []);
-  return Array.isArray(parsed) ? parsed.map(normalizeDeadlineRow) : [];
-}
-
+/** Fetches all deadlines visible to the authenticated user's team. */
 export async function fetchDeadlines(): Promise<DeadlineRow[]> {
-  const profile = await requireRole(ALL_ROLES, { redirectOnFail: false });
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("event_deadlines")
-    .select("*")
-    .order("created_at", { ascending: false });
-
-  let rows: DeadlineRow[];
-  if (error) {
-    rows = isMissingTableError(error.message) ? await readFallbackDeadlines() : [];
-  } else {
-    rows = ((data ?? []) as DeadlineRow[]).map(normalizeDeadlineRow);
-  }
-
+  const profile = await requireRole(ROLE_GROUPS.ALL, { redirectOnFail: false });
+  const rows = await listRecords<DeadlineRow>({
+    table: DB_TABLES.deadlines,
+    orderBy: { column: "created_at", ascending: false },
+    normalize: normalizeDeadlineRow,
+    fallback: { storagePath: STORAGE_PATHS.deadlines, defaultData: [] },
+  });
   return rows.filter((r) => canViewDeadline(profile, r));
 }
 
+/** Creates a new team deadline (Admins for any team, Team Heads for their own team). */
 export async function createDeadline(input: CreateDeadlineValues): Promise<DeadlineRow> {
-  const profile = await requireRole(ALL_ROLES, { redirectOnFail: false });
+  const profile = await requireRole(ROLE_GROUPS.ALL, { redirectOnFail: false });
   if (!canAssignDeadlines(profile.role)) {
     throw new Error("Only Admins and Team Heads can assign deadlines.");
   }
@@ -78,217 +61,129 @@ export async function createDeadline(input: CreateDeadlineValues): Promise<Deadl
     done: false,
   }));
 
-  const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("event_deadlines")
-    .insert({
-      event_title: parsed.event_title,
-      team: parsed.team,
-      task_title: parsed.task_title,
-      due_date: parsed.due_date,
-      status_note: "",
-      checklist,
+  const payload = {
+    event_title: parsed.event_title,
+    team: parsed.team,
+    task_title: parsed.task_title,
+    due_date: parsed.due_date,
+    status_note: "",
+    checklist,
+    updated_by: profile.id,
+    updated_by_name: profile.username,
+  };
+
+  const now = new Date().toISOString();
+  return createRecord<DeadlineRow>({
+    table: DB_TABLES.deadlines,
+    payload,
+    normalize: normalizeDeadlineRow,
+    fallback: {
+      storagePath: STORAGE_PATHS.deadlines,
+      defaultData: [],
+      prepend: true,
+      buildRow: () => ({ id: crypto.randomUUID(), ...payload, created_at: now, updated_at: now }),
+    },
+  });
+}
+
+/** Updates the status note on a visible deadline. */
+export async function updateDeadlineStatus(id: string, statusNote: string): Promise<DeadlineRow> {
+  const profile = await requireRole(ROLE_GROUPS.ALL, { redirectOnFail: false });
+  const trimmedNote = statusNote.trim();
+
+  return updateRecord<DeadlineRow>({
+    table: DB_TABLES.deadlines,
+    match: { id },
+    authorize: (row) => {
+      if (!canViewDeadline(profile, row)) {
+        throw new Error("Forbidden: you cannot update this team's deadline.");
+      }
+    },
+    payload: {
+      status_note: trimmedNote,
       updated_by: profile.id,
       updated_by_name: profile.username,
-    })
-    .select("*")
-    .single();
-
-  if (error) {
-    if (isMissingTableError(error.message)) {
-      const now = new Date().toISOString();
-      const row: DeadlineRow = {
-        id: crypto.randomUUID(),
-        event_title: parsed.event_title,
-        team: parsed.team,
-        task_title: parsed.task_title,
-        due_date: parsed.due_date,
-        status_note: "",
-        checklist,
+    },
+    normalize: normalizeDeadlineRow,
+    notFoundMessage: "Deadline not found.",
+    fallback: {
+      storagePath: STORAGE_PATHS.deadlines,
+      defaultData: [],
+      idKey: "id",
+      idValue: id,
+      apply: (row) => ({
+        ...row,
+        status_note: trimmedNote,
         updated_by: profile.id,
         updated_by_name: profile.username,
-        created_at: now,
-        updated_at: now,
-      };
-      return mutatePrivateJson<DeadlineRow[], DeadlineRow>(
-        STORAGE_FALLBACK_PATH,
-        [],
-        (current) => ({
-          next: [row, ...current.map(normalizeDeadlineRow)],
-          result: row,
-        }),
-      );
-    }
-    throw new Error(error.message);
-  }
-  return normalizeDeadlineRow(data as DeadlineRow);
+        updated_at: new Date().toISOString(),
+      }),
+    },
+  });
 }
 
-export async function updateDeadlineStatus(id: string, statusNote: string): Promise<DeadlineRow> {
-  const profile = await requireRole(ALL_ROLES, { redirectOnFail: false });
-  const supabase = await createClient();
-
-  const { data: existingRow, error: fetchErr } = await supabase
-    .from("event_deadlines")
-    .select("*")
-    .eq("id", id)
-    .maybeSingle();
-
-  if (fetchErr && isMissingTableError(fetchErr.message)) {
-    return mutatePrivateJson<DeadlineRow[], DeadlineRow>(
-      STORAGE_FALLBACK_PATH,
-      [],
-      (current) => {
-        const list = current.map(normalizeDeadlineRow);
-        const idx = list.findIndex((d) => d.id === id);
-        if (idx === -1) throw new Error("Deadline not found.");
-        if (!canViewDeadline(profile, list[idx])) {
-          throw new Error("Forbidden: you cannot update this team's deadline.");
-        }
-        const updated: DeadlineRow = {
-          ...list[idx],
-          status_note: statusNote.trim(),
-          updated_by: profile.id,
-          updated_by_name: profile.username,
-          updated_at: new Date().toISOString(),
-        };
-        list[idx] = updated;
-        return { next: list, result: updated };
-      },
-    );
-  }
-
-  if (fetchErr || !existingRow) {
-    throw new Error(fetchErr?.message ?? "Deadline not found.");
-  }
-
-  const normalized = normalizeDeadlineRow(existingRow as DeadlineRow);
-  if (!canViewDeadline(profile, normalized)) {
-    throw new Error("Forbidden: you cannot update this team's deadline.");
-  }
-
-  const { data, error } = await supabase
-    .from("event_deadlines")
-    .update({
-      status_note: statusNote.trim(),
-      updated_by: profile.id,
-      updated_by_name: profile.username,
-    })
-    .eq("id", id)
-    .select("*")
-    .single();
-
-  if (error) throw new Error(error.message);
-  return normalizeDeadlineRow(data as DeadlineRow);
-}
-
+/** Toggles completion state of a single checklist item inside a deadline. */
 export async function toggleDeadlineChecklistItem(
   deadlineId: string,
   itemId: string,
   done: boolean,
 ): Promise<DeadlineRow> {
-  const profile = await requireRole(ALL_ROLES, { redirectOnFail: false });
-  const supabase = await createClient();
+  const profile = await requireRole(ROLE_GROUPS.ALL, { redirectOnFail: false });
+  const toggleList = (list: DeadlineChecklistItem[]) =>
+    list.map((item) => (item.id === itemId ? { ...item, done } : item));
 
-  const { data: existingRow, error: fetchErr } = await supabase
-    .from("event_deadlines")
-    .select("*")
-    .eq("id", deadlineId)
-    .maybeSingle();
-
-  if (fetchErr && isMissingTableError(fetchErr.message)) {
-    return mutatePrivateJson<DeadlineRow[], DeadlineRow>(
-      STORAGE_FALLBACK_PATH,
-      [],
-      (current) => {
-        const list = current.map(normalizeDeadlineRow);
-        const idx = list.findIndex((d) => d.id === deadlineId);
-        if (idx === -1) throw new Error("Deadline not found.");
-        if (!canViewDeadline(profile, list[idx])) {
-          throw new Error("Forbidden: you cannot update this team's deadline.");
-        }
-        const nextChecklist = list[idx].checklist.map((item) =>
-          item.id === itemId ? { ...item, done } : item,
-        );
-        const updated: DeadlineRow = {
-          ...list[idx],
-          checklist: nextChecklist,
-          updated_by: profile.id,
-          updated_by_name: profile.username,
-          updated_at: new Date().toISOString(),
-        };
-        list[idx] = updated;
-        return { next: list, result: updated };
-      },
-    );
-  }
-
-  if (fetchErr || !existingRow) {
-    throw new Error(fetchErr?.message ?? "Deadline not found.");
-  }
-
-  const normalized = normalizeDeadlineRow(existingRow as DeadlineRow);
-  if (!canViewDeadline(profile, normalized)) {
-    throw new Error("Forbidden: you cannot update this team's deadline.");
-  }
-
-  const nextChecklist = normalized.checklist.map((item) =>
-    item.id === itemId ? { ...item, done } : item,
-  );
-
-  const { data, error } = await supabase
-    .from("event_deadlines")
-    .update({
-      checklist: nextChecklist,
+  return updateRecord<DeadlineRow>({
+    table: DB_TABLES.deadlines,
+    match: { id: deadlineId },
+    authorize: (row) => {
+      if (!canViewDeadline(profile, row)) {
+        throw new Error("Forbidden: you cannot update this team's deadline.");
+      }
+    },
+    payload: (row) => ({
+      checklist: toggleList(row.checklist),
       updated_by: profile.id,
       updated_by_name: profile.username,
-    })
-    .eq("id", deadlineId)
-    .select("*")
-    .single();
-
-  if (error) throw new Error(error.message);
-  return normalizeDeadlineRow(data as DeadlineRow);
+    }),
+    normalize: normalizeDeadlineRow,
+    notFoundMessage: "Deadline not found.",
+    fallback: {
+      storagePath: STORAGE_PATHS.deadlines,
+      defaultData: [],
+      idKey: "id",
+      idValue: deadlineId,
+      apply: (row) => ({
+        ...row,
+        checklist: toggleList(row.checklist),
+        updated_by: profile.id,
+        updated_by_name: profile.username,
+        updated_at: new Date().toISOString(),
+      }),
+    },
+  });
 }
 
+/** Deletes a deadline (Admins for any deadline, Team Heads for their own team). */
 export async function deleteDeadline(id: string): Promise<void> {
-  const profile = await requireRole(ALL_ROLES, { redirectOnFail: false });
+  const profile = await requireRole(ROLE_GROUPS.ALL, { redirectOnFail: false });
   if (!canAssignDeadlines(profile.role)) {
     throw new Error("Forbidden: insufficient permissions.");
   }
 
-  const supabase = await createClient();
-  const { data: existingRow, error: fetchErr } = await supabase
-    .from("event_deadlines")
-    .select("*")
-    .eq("id", id)
-    .maybeSingle();
-
-  if (fetchErr && isMissingTableError(fetchErr.message)) {
-    await mutatePrivateJson<DeadlineRow[], void>(
-      STORAGE_FALLBACK_PATH,
-      [],
-      (current) => {
-        const list = current.map(normalizeDeadlineRow);
-        const target = list.find((d) => d.id === id);
-        if (target && isHeadRole(profile.role) && target.team !== getRoleTeam(profile.role)) {
-          throw new Error("Team Heads can only delete deadlines for their own team.");
-        }
-        return { next: list.filter((d) => d.id !== id), result: undefined };
-      },
-    );
-    return;
-  }
-
-  if (fetchErr) throw new Error(fetchErr.message);
-  if (
-    existingRow &&
-    isHeadRole(profile.role) &&
-    (existingRow as DeadlineRow).team !== getRoleTeam(profile.role)
-  ) {
-    throw new Error("Team Heads can only delete deadlines for their own team.");
-  }
-
-  const { error } = await supabase.from("event_deadlines").delete().eq("id", id);
-  if (error) throw new Error(error.message);
+  await deleteRecord<DeadlineRow>({
+    table: DB_TABLES.deadlines,
+    match: { id },
+    authorize: (row) => {
+      if (isHeadRole(profile.role) && row.team !== getRoleTeam(profile.role)) {
+        throw new Error("Team Heads can only delete deadlines for their own team.");
+      }
+    },
+    normalize: normalizeDeadlineRow,
+    fallback: {
+      storagePath: STORAGE_PATHS.deadlines,
+      defaultData: [],
+      idKey: "id",
+      idValue: id,
+    },
+  });
 }

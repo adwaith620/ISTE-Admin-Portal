@@ -1,24 +1,15 @@
 "use server";
 
-import { z } from "zod";
 import { requireRole } from "@/lib/auth";
-import { mutatePrivateJson, readPrivateJson, writePrivateJson } from "@/lib/portal-storage";
-
-const registrationsSheetSchema = z.object({
-  reportDate: z.string().trim().min(1).max(32),
-  rows: z
-    .array(
-      z.object({
-        department: z.string().trim().min(1).max(60),
-        year1: z.number().int().min(0).max(100_000),
-        year2: z.number().int().min(0).max(100_000),
-        year3: z.number().int().min(0).max(100_000),
-        year4: z.number().int().min(0).max(100_000),
-      }),
-    )
-    .min(1)
-    .max(50),
-});
+import {
+  BRANCH_ALIASES,
+  MEMBERSHIP_API_BASE,
+  MEMBERSHIP_ENDPOINTS,
+  ROLE_GROUPS,
+  STANDARD_DEPARTMENTS,
+  STORAGE_PATHS,
+} from "@/lib/constants";
+import { mutatePrivateJson, readPrivateJson } from "@/lib/portal-storage";
 
 export interface RegistrationDeptRow {
   department: string;
@@ -28,9 +19,21 @@ export interface RegistrationDeptRow {
   year4: number;
 }
 
-export interface RegistrationsSheet {
+export interface RawStudentMembership {
+  id: string;
+  name: string;
+  branch: string;
+  year: string;
+  dateTaken: string;
+}
+
+export interface LiveMembershipData {
+  totalCount: number;
   reportDate: string;
+  updatedAtIso: string;
   rows: RegistrationDeptRow[];
+  students: RawStudentMembership[];
+  error?: string;
 }
 
 export interface AthenaEventRegRow {
@@ -41,65 +44,15 @@ export interface AthenaEventRegRow {
   updatedAt?: string;
 }
 
-const REG_STORAGE_PATH = "registrations.json";
-const ATHENA_REG_STORAGE_PATH = "athena_registrations.json";
-
-const STANDARD_DEPARTMENTS = [
-  "CS",
-  "CS AI",
-  "ECE",
-  "EEE",
-  "ER",
-  "Mech",
-  "Civil",
-  "Chemical",
-  "Arch",
-] as const;
-
-const DEFAULT_SHEET: RegistrationsSheet = {
-  reportDate: "13/12/2026",
-  rows: [
-    { department: "CS", year1: 58, year2: 12, year3: 0, year4: 0 },
-    { department: "CS AI", year1: 29, year2: 5, year3: 0, year4: 0 },
-    { department: "ECE", year1: 69, year2: 26, year3: 0, year4: 0 },
-    { department: "EEE", year1: 28, year2: 4, year3: 0, year4: 0 },
-    { department: "ER", year1: 16, year2: 1, year3: 0, year4: 0 },
-    { department: "Mech", year1: 81, year2: 7, year3: 2, year4: 0 },
-    { department: "Civil", year1: 64, year2: 8, year3: 0, year4: 0 },
-    { department: "Chemical", year1: 34, year2: 4, year3: 0, year4: 0 },
-    { department: "Arch", year1: 0, year2: 0, year3: 0, year4: 0 },
-  ],
-};
-
-function normalizeSheet(sheet: RegistrationsSheet): RegistrationsSheet {
-  return {
-    reportDate: sheet.reportDate || DEFAULT_SHEET.reportDate,
-    rows: sheet.rows.map((r) => ({
-      department: r.department,
-      year1: Number(r.year1) || 0,
-      year2: Number(r.year2) || 0,
-      year3: Number(r.year3) || 0,
-      year4: Number(r.year4) || 0,
-    })),
-  };
-}
-
+/** Normalizes raw branch strings from the membership backend into standard department labels. */
 function normalizeBranch(raw: unknown): string {
   const s = String(raw ?? "").trim();
   const key = s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   if (!key) return "Other";
-  if (key === "cs" || key === "cse" || key === "computer science" || key === "computer science and engineering") return "CS";
-  if (key === "cs ai" || key === "cse ai" || key === "ai" || key === "csai" || key === "computer science ai") return "CS AI";
-  if (key === "ece" || key === "ec" || key === "electronics and communication") return "ECE";
-  if (key === "eee" || key === "ee" || key === "electrical and electronics") return "EEE";
-  if (key === "er" || key === "robotics" || key === "ece r") return "ER";
-  if (key === "mech" || key === "me" || key === "mechanical") return "Mech";
-  if (key === "civil" || key === "ce") return "Civil";
-  if (key === "chemical" || key === "che" || key === "ch") return "Chemical";
-  if (key === "arch" || key === "b arch" || key === "barch" || key === "architecture") return "Arch";
-  return s;
+  return BRANCH_ALIASES[key] ?? s;
 }
 
+/** Maps raw year labels (e.g. "1st Year", "S3") to a table column key. */
 function normalizeYearKey(raw: unknown): "year1" | "year2" | "year3" | "year4" | null {
   const s = String(raw ?? "").trim().toLowerCase();
   if (!s) return null;
@@ -110,106 +63,142 @@ function normalizeYearKey(raw: unknown): "year1" | "year2" | "year3" | "year4" |
   return null;
 }
 
-function formatTodayDDMMYYYY(): string {
-  const now = new Date();
-  const dd = String(now.getDate()).padStart(2, "0");
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const yyyy = String(now.getFullYear());
+/** Formats a Date or ISO timestamp into DD/MM/YYYY. */
+function formatDDMMYYYY(input: Date | string): string {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return "—";
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = String(d.getFullYear());
   return `${dd}/${mm}/${yyyy}`;
 }
 
-export async function fetchRegistrationsSheet(): Promise<RegistrationsSheet> {
-  await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
-  const parsed = await readPrivateJson<RegistrationsSheet>(REG_STORAGE_PATH, DEFAULT_SHEET);
-  if (parsed && Array.isArray(parsed.rows) && parsed.rows.length > 0) {
-    return normalizeSheet(parsed);
+/** Parses plain-text or JSON responses from /api/getcount into a non-negative integer. */
+function parseCountResponse(rawText: string, fallbackCount: number): number {
+  const trimmed = rawText.trim();
+  const direct = Number(trimmed);
+  if (Number.isFinite(direct) && direct >= 0) return Math.floor(direct);
+  try {
+    const parsed = JSON.parse(trimmed) as { count?: unknown; total?: unknown };
+    const candidate = Number(parsed?.count ?? parsed?.total);
+    if (Number.isFinite(candidate) && candidate >= 0) return Math.floor(candidate);
+  } catch {
+    // Fallback to members array length when count endpoint returns non-JSON text.
   }
-  return DEFAULT_SHEET;
+  return fallbackCount;
 }
 
-export async function saveRegistrationsSheet(
-  sheet: RegistrationsSheet,
-): Promise<RegistrationsSheet> {
-  await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
-  const parsed = registrationsSheetSchema.parse(sheet);
-
-  const sanitized: RegistrationsSheet = {
-    reportDate: parsed.reportDate || DEFAULT_SHEET.reportDate,
-    rows: parsed.rows.map((r) => ({
-      department: r.department,
-      year1: r.year1,
-      year2: r.year2,
-      year3: r.year3,
-      year4: r.year4,
-    })),
-  };
-
-  await writePrivateJson(REG_STORAGE_PATH, sanitized);
-  return sanitized;
+/** Creates an empty department summary table with zeroed year counts. */
+function buildEmptyRows(): RegistrationDeptRow[] {
+  return STANDARD_DEPARTMENTS.map((department) => ({
+    department,
+    year1: 0,
+    year2: 0,
+    year3: 0,
+    year4: 0,
+  }));
 }
 
-export async function syncIsteRegistrationsFromMembership(): Promise<{
-  sheet: RegistrationsSheet;
-  syncedCount: number;
-}> {
-  await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
+/** Fetches live membership total count, table summary, and minimal student list from the backend. */
+export async function fetchLiveMembershipData(): Promise<LiveMembershipData> {
+  await requireRole(ROLE_GROUPS.REG, { redirectOnFail: false });
 
-  const baseUrl = process.env.MEMBERSHIP_API_URL?.replace(/\/+$/, "");
-  if (!baseUrl) {
-    throw new Error(
-      "MEMBERSHIP_API_URL is not configured. Add it to .env.local and restart the server.",
+  const baseUrl = (process.env.MEMBERSHIP_API_URL || MEMBERSHIP_API_BASE).replace(/\/+$/, "");
+  const now = new Date();
+
+  try {
+    const [countRes, membersRes] = await Promise.all([
+      fetch(`${baseUrl}${MEMBERSHIP_ENDPOINTS.count}`, {
+        method: "GET",
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      }),
+      fetch(`${baseUrl}${MEMBERSHIP_ENDPOINTS.members}`, {
+        method: "GET",
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      }),
+    ]);
+
+    if (!membersRes.ok) {
+      throw new Error(`Membership API returned HTTP ${membersRes.status}.`);
+    }
+
+    const rawMembers = (await membersRes.json()) as Array<{
+      _id?: unknown;
+      name?: unknown;
+      branch?: unknown;
+      year?: unknown;
+      createdAt?: unknown;
+    }>;
+
+    if (!Array.isArray(rawMembers)) {
+      throw new Error("Unexpected response format from membership backend.");
+    }
+
+    const countText = countRes.ok ? await countRes.text() : "";
+    const totalCount = parseCountResponse(countText, rawMembers.length);
+
+    const rowMap = new Map<string, RegistrationDeptRow>(
+      buildEmptyRows().map((row) => [row.department, row]),
     );
+
+    // Strip all personal/payment fields; retain only name, branch, year, and date taken.
+    const students: RawStudentMembership[] = rawMembers
+      .map((m, idx) => {
+        const dept = normalizeBranch(m.branch);
+        const yr = normalizeYearKey(m.year);
+        if (!rowMap.has(dept)) {
+          rowMap.set(dept, { department: dept, year1: 0, year2: 0, year3: 0, year4: 0 });
+        }
+        if (yr) {
+          rowMap.get(dept)![yr] += 1;
+        }
+
+        const student: RawStudentMembership = {
+          id: String(m._id ?? idx),
+          name: String(m.name ?? "Unknown").trim(),
+          branch: String(m.branch ?? "—").trim(),
+          year: String(m.year ?? "—").trim(),
+          dateTaken: m.createdAt ? formatDDMMYYYY(String(m.createdAt)) : "—",
+        };
+        return {
+          sortTime: m.createdAt ? new Date(String(m.createdAt)).getTime() : 0,
+          student,
+        };
+      })
+      .sort((a, b) => b.sortTime - a.sortTime)
+      .map((entry) => entry.student);
+
+    return {
+      totalCount,
+      reportDate: formatDDMMYYYY(now),
+      updatedAtIso: now.toISOString(),
+      rows: Array.from(rowMap.values()),
+      students,
+    };
+  } catch (err) {
+    return {
+      totalCount: 0,
+      reportDate: formatDDMMYYYY(now),
+      updatedAtIso: now.toISOString(),
+      rows: buildEmptyRows(),
+      students: [],
+      error: err instanceof Error ? err.message : "Failed to fetch live membership data.",
+    };
   }
-
-  const res = await fetch(`${baseUrl}/api/getmembers`, {
-    method: "GET",
-    cache: "no-store",
-    signal: AbortSignal.timeout(10_000),
-  });
-
-  if (!res.ok) {
-    throw new Error(`Membership API returned HTTP ${res.status}.`);
-  }
-
-  const members = (await res.json()) as Array<{ branch?: unknown; year?: unknown }>;
-  if (!Array.isArray(members)) {
-    throw new Error("Unexpected response format from /api/getmembers.");
-  }
-
-  const rowMap = new Map<string, RegistrationDeptRow>();
-  for (const dept of STANDARD_DEPARTMENTS) {
-    rowMap.set(dept, { department: dept, year1: 0, year2: 0, year3: 0, year4: 0 });
-  }
-
-  for (const m of members) {
-    const dept = normalizeBranch(m.branch);
-    const yr = normalizeYearKey(m.year);
-    if (!rowMap.has(dept)) {
-      rowMap.set(dept, { department: dept, year1: 0, year2: 0, year3: 0, year4: 0 });
-    }
-    const row = rowMap.get(dept)!;
-    if (yr) {
-      row[yr] += 1;
-    }
-  }
-
-  const sheet: RegistrationsSheet = {
-    reportDate: formatTodayDDMMYYYY(),
-    rows: Array.from(rowMap.values()),
-  };
-
-  await writePrivateJson(REG_STORAGE_PATH, sheet);
-  return { sheet, syncedCount: members.length };
 }
 
+/** Lists Athena event registration counts from private storage. */
 export async function fetchAthenaEventRegs(): Promise<AthenaEventRegRow[]> {
-  await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
-  const parsed = await readPrivateJson<AthenaEventRegRow[]>(ATHENA_REG_STORAGE_PATH, []);
+  await requireRole(ROLE_GROUPS.REG, { redirectOnFail: false });
+  const parsed = await readPrivateJson<AthenaEventRegRow[]>(STORAGE_PATHS.athenaRegs, []);
   return Array.isArray(parsed) ? parsed : [];
 }
 
+/** Adds a new Athena event entry for tracking registrations. */
 export async function addAthenaRegEvent(eventName: string): Promise<AthenaEventRegRow> {
-  const profile = await requireRole(["admin", "reg-head"], { redirectOnFail: false });
+  const profile = await requireRole(ROLE_GROUPS.REG_ADMIN, { redirectOnFail: false });
   const cleanName = eventName.trim();
   if (!cleanName) throw new Error("Event name is required.");
 
@@ -222,7 +211,7 @@ export async function addAthenaRegEvent(eventName: string): Promise<AthenaEventR
   };
 
   return mutatePrivateJson<AthenaEventRegRow[], AthenaEventRegRow>(
-    ATHENA_REG_STORAGE_PATH,
+    STORAGE_PATHS.athenaRegs,
     [],
     (current) => ({
       next: [...(Array.isArray(current) ? current : []), row],
@@ -231,15 +220,16 @@ export async function addAthenaRegEvent(eventName: string): Promise<AthenaEventR
   );
 }
 
+/** Updates the registration count for a specific Athena event. */
 export async function updateAthenaRegCount(
   id: string,
   count: number,
 ): Promise<AthenaEventRegRow> {
-  const profile = await requireRole(["admin", "reg", "reg-head"], { redirectOnFail: false });
+  const profile = await requireRole(ROLE_GROUPS.REG, { redirectOnFail: false });
   const safeCount = Math.max(0, Math.floor(Number(count) || 0));
 
   return mutatePrivateJson<AthenaEventRegRow[], AthenaEventRegRow>(
-    ATHENA_REG_STORAGE_PATH,
+    STORAGE_PATHS.athenaRegs,
     [],
     (current) => {
       const list = Array.isArray(current) ? [...current] : [];
@@ -257,10 +247,11 @@ export async function updateAthenaRegCount(
   );
 }
 
+/** Deletes an Athena event registration tracker entry. */
 export async function deleteAthenaRegEvent(id: string): Promise<void> {
-  await requireRole(["admin", "reg-head"], { redirectOnFail: false });
+  await requireRole(ROLE_GROUPS.REG_ADMIN, { redirectOnFail: false });
   await mutatePrivateJson<AthenaEventRegRow[], void>(
-    ATHENA_REG_STORAGE_PATH,
+    STORAGE_PATHS.athenaRegs,
     [],
     (current) => ({
       next: (Array.isArray(current) ? current : []).filter((r) => r.id !== id),

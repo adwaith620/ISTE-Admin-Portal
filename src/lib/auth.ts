@@ -4,6 +4,7 @@ import { getDefaultHomePath } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
 import type { ProfileRow, UserRole } from "@/lib/schemas";
 
+/** Fetches the authenticated user's profile row, cached per request. */
 export const getCurrentProfile = cache(async (): Promise<ProfileRow | null> => {
   const supabase = await createClient();
   const {
@@ -20,6 +21,7 @@ export const getCurrentProfile = cache(async (): Promise<ProfileRow | null> => {
   return (data as ProfileRow | null) ?? null;
 });
 
+/** Verifies authentication and role membership, optionally redirecting on failure. */
 export async function requireRole(
   allowedRoles: UserRole[],
   options: { redirectOnFail?: boolean } = { redirectOnFail: true },

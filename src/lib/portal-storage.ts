@@ -1,7 +1,8 @@
+import { STORAGE_BUCKETS } from "@/lib/constants";
 import { createAdminClient } from "@/lib/supabase/server";
 
-const PRIVATE_BUCKET = "portal-data";
-const LEGACY_PUBLIC_BUCKET = "event-posters";
+const PRIVATE_BUCKET = STORAGE_BUCKETS.privateData;
+const LEGACY_PUBLIC_BUCKET = STORAGE_BUCKETS.publicMedia;
 
 const pathQueues = new Map<string, Promise<unknown>>();
 

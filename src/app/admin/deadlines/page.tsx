@@ -1,13 +1,13 @@
 import { fetchDeadlines } from "@/app/actions/deadlines";
 import { DeadlinesManager } from "@/components/deadlines-manager";
 import { requireRole } from "@/lib/auth";
-import { USER_ROLES } from "@/lib/schemas";
+import { ROLE_GROUPS } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminDeadlinesPage() {
   const [profile, deadlines] = await Promise.all([
-    requireRole([...USER_ROLES]),
+    requireRole(ROLE_GROUPS.ALL),
     fetchDeadlines(),
   ]);
 

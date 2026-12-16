@@ -1,6 +1,14 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
+import { DB_TABLES, ROLE_GROUPS, STORAGE_BUCKETS } from "@/lib/constants";
+import {
+  createRecord,
+  deleteRecord,
+  listRecords,
+  removeStorageObjects,
+  updateRecord,
+} from "@/lib/crud";
 import { triggerSiteRevalidation } from "@/lib/revalidate";
 import {
   eventFormSchema,
@@ -12,6 +20,7 @@ import {
 import type { SiteKey } from "@/lib/site-config";
 import { createClient } from "@/lib/supabase/server";
 
+/** Normalizes poster arrays and falls back to legacy single poster fields. */
 function normalizePosters(row: Partial<EventRow>): EventPoster[] {
   if (Array.isArray(row.posters) && row.posters.length > 0) {
     return row.posters
@@ -28,11 +37,13 @@ function normalizePosters(row: Partial<EventRow>): EventPoster[] {
   return [];
 }
 
+/** Filters valid non-empty coordinator names from raw row data. */
 function normalizeCoordinators(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((c): c is string => typeof c === "string" && c.trim().length > 0);
 }
 
+/** Ensures every event row has consistent poster and coordinator fields. */
 function normalizeEventRow(row: EventRow): EventRow {
   const posters = normalizePosters(row);
   return {
@@ -45,6 +56,7 @@ function normalizeEventRow(row: EventRow): EventRow {
   };
 }
 
+/** Collects unique storage paths referenced by an event's posters. */
 function collectStoragePaths(posters: EventPoster[], singlePath?: string | null): string[] {
   const set = new Set<string>();
   for (const p of posters) {
@@ -54,50 +66,42 @@ function collectStoragePaths(posters: EventPoster[], singlePath?: string | null)
   return Array.from(set);
 }
 
-function isMissingColumnError(message: string): boolean {
-  return /column .* of relation .* does not exist|Could not find the .* column/i.test(message);
-}
-
+/** Fetches all events for the given portal site, newest first. */
 export async function fetchEvents(site: SiteKey): Promise<EventRow[]> {
-  await requireRole(["admin", "pr", "pr-head"], { redirectOnFail: false });
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("events")
-    .select("*")
-    .eq("site", site)
-    .order("created_at", { ascending: false });
-
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as EventRow[]).map(normalizeEventRow);
+  await requireRole(ROLE_GROUPS.EVENTS, { redirectOnFail: false });
+  return listRecords<EventRow>({
+    table: DB_TABLES.events,
+    filters: { site },
+    orderBy: { column: "created_at", ascending: false },
+    normalize: normalizeEventRow,
+  });
 }
 
+/** Moves an event to a new status column and revalidates the target site. */
 export async function updateEventStatus(
   id: string,
   site: SiteKey,
   status: EventStatus,
 ): Promise<EventRow> {
-  const profile = await requireRole(["admin", "pr", "pr-head"], { redirectOnFail: false });
-  const supabase = await createClient();
+  const profile = await requireRole(ROLE_GROUPS.EVENTS, { redirectOnFail: false });
+  const updated = await updateRecord<EventRow>({
+    table: DB_TABLES.events,
+    match: { id, site },
+    payload: { status, updated_by: profile.id },
+    normalize: normalizeEventRow,
+    notFoundMessage: "Event not found.",
+  });
 
-  const { data, error } = await supabase
-    .from("events")
-    .update({ status, updated_by: profile.id })
-    .eq("id", id)
-    .eq("site", site)
-    .select("*")
-    .single();
-
-  if (error) throw new Error(error.message);
   await triggerSiteRevalidation(site);
-  return normalizeEventRow(data as EventRow);
+  return updated;
 }
 
+/** Creates a new event or updates an existing one, cleaning up removed posters. */
 export async function saveEvent(
   input: EventFormValues,
   removedPosterPaths?: string[],
 ): Promise<EventRow> {
-  const profile = await requireRole(["admin", "pr", "pr-head"], { redirectOnFail: false });
+  const profile = await requireRole(ROLE_GROUPS.EVENTS, { redirectOnFail: false });
   const parsed = eventFormSchema.parse(input);
   const supabase = await createClient();
 
@@ -109,9 +113,7 @@ export async function saveEvent(
         : [];
 
   const primary = posters[0] ?? null;
-  const coordinators = (parsed.program_coordinators ?? [])
-    .map((c) => c.trim())
-    .filter(Boolean);
+  const coordinators = (parsed.program_coordinators ?? []).map((c) => c.trim()).filter(Boolean);
 
   const corePayload = {
     site: parsed.site,
@@ -135,82 +137,45 @@ export async function saveEvent(
 
   let saved: EventRow;
   if (parsed.id) {
-    let { data, error } = await supabase
-      .from("events")
-      .update(extendedPayload)
-      .eq("id", parsed.id)
-      .select("*")
-      .single();
-
-    if (error && isMissingColumnError(error.message)) {
-      const retry = await supabase
-        .from("events")
-        .update(corePayload)
-        .eq("id", parsed.id)
-        .select("*")
-        .single();
-      data = retry.data;
-      error = retry.error;
-    }
-
-    if (error) throw new Error(error.message);
-    saved = normalizeEventRow(data as EventRow);
+    saved = await updateRecord<EventRow>({
+      table: DB_TABLES.events,
+      match: { id: parsed.id, site: parsed.site },
+      payload: extendedPayload,
+      fallbackPayload: corePayload,
+      normalize: normalizeEventRow,
+      notFoundMessage: "Event not found.",
+      client: supabase,
+    });
 
     if (removedPosterPaths && removedPosterPaths.length > 0) {
       const activePaths = new Set(collectStoragePaths(posters));
       const toRemove = removedPosterPaths.filter((p) => p && !activePaths.has(p));
-      if (toRemove.length > 0) {
-        await supabase.storage.from("event-posters").remove(toRemove);
-      }
+      await removeStorageObjects(toRemove, STORAGE_BUCKETS.publicMedia, supabase);
     }
   } else {
-    let { data, error } = await supabase
-      .from("events")
-      .insert(extendedPayload)
-      .select("*")
-      .single();
-
-    if (error && isMissingColumnError(error.message)) {
-      const retry = await supabase
-        .from("events")
-        .insert(corePayload)
-        .select("*")
-        .single();
-      data = retry.data;
-      error = retry.error;
-    }
-
-    if (error) throw new Error(error.message);
-    saved = normalizeEventRow(data as EventRow);
+    saved = await createRecord<EventRow>({
+      table: DB_TABLES.events,
+      payload: extendedPayload,
+      fallbackPayload: corePayload,
+      normalize: normalizeEventRow,
+      client: supabase,
+    });
   }
 
   await triggerSiteRevalidation(parsed.site);
   return saved;
 }
 
+/** Deletes an event and removes its uploaded poster images from storage. */
 export async function deleteEvent(id: string, site: SiteKey): Promise<void> {
-  await requireRole(["admin", "pr", "pr-head"], { redirectOnFail: false });
-  const supabase = await createClient();
-
-  const { data: existing } = await supabase
-    .from("events")
-    .select("*")
-    .eq("id", id)
-    .eq("site", site)
-    .maybeSingle();
-
-  const { error } = await supabase.from("events").delete().eq("id", id).eq("site", site);
-  if (error) throw new Error(error.message);
-
-  if (existing) {
-    const paths = collectStoragePaths(
-      normalizePosters(existing as Partial<EventRow>),
-      (existing as { poster_path?: string | null }).poster_path,
-    );
-    if (paths.length > 0) {
-      await supabase.storage.from("event-posters").remove(paths);
-    }
-  }
+  await requireRole(ROLE_GROUPS.EVENTS, { redirectOnFail: false });
+  await deleteRecord<EventRow>({
+    table: DB_TABLES.events,
+    match: { id, site },
+    normalize: normalizeEventRow,
+    storageBucket: STORAGE_BUCKETS.publicMedia,
+    getCleanupPaths: (row) => collectStoragePaths(row.posters, row.poster_path),
+  });
 
   await triggerSiteRevalidation(site);
 }

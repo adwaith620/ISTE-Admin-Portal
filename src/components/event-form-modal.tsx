@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { CalendarDateInput, formatEventDateTime, parseEventDateTime } from "@/components/date-time-picker";
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, ImageIcon, PlusIcon, TrashIcon, UploadIcon } from "@/components/icons";
 import { useDeleteEvent, useSaveEvent } from "@/hooks/use-events";
+import { STORAGE_BUCKETS } from "@/lib/constants";
 import { compressPosterToWebP } from "@/lib/image";
 import { eventFormSchema, type EventPoster, type EventRow, type EventStatus } from "@/lib/schemas";
 import { SITE_CONFIG, type SiteKey } from "@/lib/site-config";
@@ -79,7 +80,7 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
     );
     if (unsaved.length > 0) {
       const supabase = createClient();
-      await supabase.storage.from("event-posters").remove(unsaved);
+      await supabase.storage.from(STORAGE_BUCKETS.publicMedia).remove(unsaved);
     }
     onClose();
   }
@@ -105,13 +106,13 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
           const newPath = `${folder}/${crypto.randomUUID()}.webp`;
 
           const { error: uploadError } = await supabase.storage
-            .from("event-posters")
+            .from(STORAGE_BUCKETS.publicMedia)
             .upload(newPath, webpBlob, { contentType: "image/webp", upsert: false });
 
           if (uploadError) throw new Error(uploadError.message);
 
           sessionUploadedPathsRef.current.push(newPath);
-          const { data: urlData } = supabase.storage.from("event-posters").getPublicUrl(newPath);
+          const { data: urlData } = supabase.storage.from(STORAGE_BUCKETS.publicMedia).getPublicUrl(newPath);
           return { url: urlData.publicUrl, path: newPath, label: "" } satisfies EventPoster;
         }),
       );
@@ -136,7 +137,7 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
         setRemovedOriginalPaths((prev) => [...prev, target.path]);
       } else {
         const supabase = createClient();
-        await supabase.storage.from("event-posters").remove([target.path]);
+        await supabase.storage.from(STORAGE_BUCKETS.publicMedia).remove([target.path]);
         sessionUploadedPathsRef.current = sessionUploadedPathsRef.current.filter(
           (p) => p !== target.path,
         );

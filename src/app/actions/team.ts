@@ -1,6 +1,8 @@
 "use server";
 
 import { requireRole } from "@/lib/auth";
+import { DB_TABLES, R, ROLE_GROUPS } from "@/lib/constants";
+import { listRecords, updateRecord } from "@/lib/crud";
 import {
   createMemberSchema,
   roleSchema,
@@ -10,20 +12,22 @@ import {
 } from "@/lib/schemas";
 import { createAdminClient } from "@/lib/supabase/server";
 
-export async function fetchTeamMembers(): Promise<ProfileRow[]> {
-  await requireRole(["admin"], { redirectOnFail: false });
-  const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("profiles")
-    .select("id, username, email, role, created_at")
-    .order("created_at", { ascending: true });
+const PROFILE_COLUMNS = "id, username, email, role, created_at";
 
-  if (error) throw new Error(error.message);
-  return (data ?? []) as ProfileRow[];
+/** Lists all portal member profiles ordered by creation date. */
+export async function fetchTeamMembers(): Promise<ProfileRow[]> {
+  await requireRole(ROLE_GROUPS.ADMIN, { redirectOnFail: false });
+  return listRecords<ProfileRow>({
+    table: DB_TABLES.profiles,
+    select: PROFILE_COLUMNS,
+    orderBy: { column: "created_at", ascending: true },
+    client: createAdminClient(),
+  });
 }
 
+/** Creates an Auth user and matching profile row for a new portal member. */
 export async function createTeamMember(input: CreateMemberValues): Promise<ProfileRow> {
-  await requireRole(["admin"], { redirectOnFail: false });
+  await requireRole(ROLE_GROUPS.ADMIN, { redirectOnFail: false });
   const parsed = createMemberSchema.parse(input);
   const admin = createAdminClient();
 
@@ -39,14 +43,14 @@ export async function createTeamMember(input: CreateMemberValues): Promise<Profi
   }
 
   const { data: profile, error: profileError } = await admin
-    .from("profiles")
+    .from(DB_TABLES.profiles)
     .insert({
       id: created.user.id,
       username: parsed.username,
       email: parsed.email,
       role: parsed.role,
     })
-    .select("id, username, email, role, created_at")
+    .select(PROFILE_COLUMNS)
     .single();
 
   if (profileError) {
@@ -57,27 +61,27 @@ export async function createTeamMember(input: CreateMemberValues): Promise<Profi
   return profile as ProfileRow;
 }
 
+/** Updates a portal member's role while preventing self-demotion from admin. */
 export async function updateMemberRole(id: string, role: UserRole): Promise<ProfileRow> {
-  const current = await requireRole(["admin"], { redirectOnFail: false });
+  const current = await requireRole(ROLE_GROUPS.ADMIN, { redirectOnFail: false });
   const parsedRole = roleSchema.parse(role);
-  if (current.id === id && parsedRole !== "admin") {
+  if (current.id === id && parsedRole !== R.a) {
     throw new Error("You cannot remove your own admin role.");
   }
-  const admin = createAdminClient();
 
-  const { data, error } = await admin
-    .from("profiles")
-    .update({ role: parsedRole })
-    .eq("id", id)
-    .select("id, username, email, role, created_at")
-    .single();
-
-  if (error) throw new Error(error.message);
-  return data as ProfileRow;
+  return updateRecord<ProfileRow>({
+    table: DB_TABLES.profiles,
+    match: { id },
+    payload: { role: parsedRole },
+    select: PROFILE_COLUMNS,
+    notFoundMessage: "Member not found.",
+    client: createAdminClient(),
+  });
 }
 
+/** Deletes a portal member's auth account and cascaded profile row. */
 export async function deleteTeamMember(id: string): Promise<void> {
-  const current = await requireRole(["admin"], { redirectOnFail: false });
+  const current = await requireRole(ROLE_GROUPS.ADMIN, { redirectOnFail: false });
   if (current.id === id) {
     throw new Error("You cannot delete your own account.");
   }

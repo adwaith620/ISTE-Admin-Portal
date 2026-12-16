@@ -4,6 +4,7 @@ import { useState } from "react";
 import { pushMembershipQrChanges } from "@/app/actions/qr";
 import { QrCodeIcon, UploadIcon } from "@/components/icons";
 import { PortalHeader } from "@/components/portal-header";
+import { STORAGE_BUCKETS } from "@/lib/constants";
 import type { MembershipQrRow, ProfileRow, QrAmount } from "@/lib/schemas";
 import { createClient } from "@/lib/supabase/client";
 
@@ -76,12 +77,12 @@ export function QrManager({
         const newPath = `qr/${amount}-${crypto.randomUUID()}.jpg`;
 
         const { error: uploadError } = await supabase.storage
-          .from("event-posters")
+          .from(STORAGE_BUCKETS.publicMedia)
           .upload(newPath, item.file, { contentType: "image/jpeg", upsert: false });
 
         if (uploadError) throw new Error(uploadError.message);
 
-        const { data: urlData } = supabase.storage.from("event-posters").getPublicUrl(newPath);
+        const { data: urlData } = supabase.storage.from(STORAGE_BUCKETS.publicMedia).getPublicUrl(newPath);
         const currentActive = qrs.find((q) => q.amount === amount);
 
         uploaded.push({

@@ -1,3 +1,4 @@
+/** Resizes and compresses an image file to WebP in the browser. */
 export async function compressPosterToWebP(file: File, maxWidth = 1600): Promise<Blob> {
   const bitmap = await createImageBitmap(file);
   const scale = bitmap.width > maxWidth ? maxWidth / bitmap.width : 1;

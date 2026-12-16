@@ -21,7 +21,8 @@ import {
 import { NavDrawer } from "@/components/nav-drawer";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useDeleteEvent, useEvents, useUpdateEventStatus } from "@/hooks/use-events";
-import { ROLE_LABELS } from "@/lib/roles";
+import { EVENT_STATUS_DOTS, EVENT_STATUS_TABS, ROLE_GROUPS } from "@/lib/constants";
+import { hasRole, ROLE_LABELS } from "@/lib/roles";
 import type { EventRow, EventStatus, ProfileRow } from "@/lib/schemas";
 import { SITE_CONFIG, type SiteKey } from "@/lib/site-config";
 
@@ -29,20 +30,6 @@ const EventFormModal = dynamic(
   () => import("@/components/event-form-modal").then((m) => m.EventFormModal),
   { ssr: false },
 );
-
-const STATUS_TABS: { key: EventStatus; label: string; shortLabel: string }[] = [
-  { key: "ongoing", label: "Ongoing", shortLabel: "Ongoing" },
-  { key: "latest", label: "Latest", shortLabel: "Latest" },
-  { key: "upcoming", label: "Upcoming", shortLabel: "Upcoming" },
-  { key: "past", label: "Past", shortLabel: "Past" },
-];
-
-const STATUS_DOT: Record<EventStatus, string> = {
-  ongoing: "bg-emerald-500",
-  latest: "bg-sky-500",
-  upcoming: "bg-amber-500",
-  past: "bg-zinc-400",
-};
 
 function EventCardMedia({ event }: { event: EventRow }) {
   const posters =
@@ -123,7 +110,7 @@ export function EventsBoard({
   const statusMutation = useUpdateEventStatus(site);
   const deleteMutation = useDeleteEvent(site);
 
-  const canManage = profile.role === "admin" || profile.role === "pr" || profile.role === "pr-head";
+  const canManage = hasRole(profile.role, ROLE_GROUPS.EVENTS);
 
   const [activeTab, setActiveTab] = useState<EventStatus>("ongoing");
   const [search, setSearch] = useState("");
@@ -293,7 +280,7 @@ export function EventsBoard({
 
         <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-200 dark:border-zinc-800">
           <nav aria-label="Event status tabs" className="flex items-center gap-5 overflow-x-auto">
-            {STATUS_TABS.map((tab) => {
+            {EVENT_STATUS_TABS.map((tab) => {
               const active = activeTab === tab.key;
               return (
                 <button
@@ -351,7 +338,7 @@ export function EventsBoard({
             className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch"
           >
             {filtered.map((event) => {
-              const otherStatuses = STATUS_TABS.filter((t) => t.key !== event.status);
+              const otherStatuses = EVENT_STATUS_TABS.filter((t) => t.key !== event.status);
               const menuOpen = openMenuId === event.id;
 
               return (
@@ -365,7 +352,7 @@ export function EventsBoard({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 capitalize">
-                          <span className={`w-1.5 h-1.5 rounded-full ${STATUS_DOT[event.status]}`} />
+                          <span className={`w-1.5 h-1.5 rounded-full ${EVENT_STATUS_DOTS[event.status]}`} />
                           {event.status}
                         </span>
                         <span
@@ -523,7 +510,7 @@ export function EventsBoard({
               <EditIcon className="w-4 h-4 text-zinc-500" />
               <span>Edit event</span>
             </button>
-            {STATUS_TABS.filter((t) => t.key !== mobileSheetEvent.status).map((target) => (
+            {EVENT_STATUS_TABS.filter((t) => t.key !== mobileSheetEvent.status).map((target) => (
               <button
                 key={target.key}
                 type="button"

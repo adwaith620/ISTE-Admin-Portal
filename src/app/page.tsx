@@ -2,12 +2,13 @@ import Link from "next/link";
 import { ArrowRightIcon } from "@/components/icons";
 import { PortalHeader } from "@/components/portal-header";
 import { requireRole } from "@/lib/auth";
+import { ROLE_GROUPS } from "@/lib/constants";
 import { SITE_CONFIG } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
 
 export default async function PortalSwitcherPage() {
-  const profile = await requireRole(["admin", "pr", "pr-head"]);
+  const profile = await requireRole(ROLE_GROUPS.EVENTS);
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">

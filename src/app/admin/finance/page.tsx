@@ -1,10 +1,11 @@
 import { PortalHeader } from "@/components/portal-header";
 import { requireRole } from "@/lib/auth";
+import { ROLE_GROUPS } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminFinancePage() {
-  const profile = await requireRole(["admin", "finance", "finance-head"]);
+  const profile = await requireRole(ROLE_GROUPS.FINANCE);
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">

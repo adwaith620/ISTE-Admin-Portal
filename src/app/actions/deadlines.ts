@@ -3,7 +3,7 @@
 import { requireRole } from "@/lib/auth";
 import { DB_TABLES, R, ROLE_GROUPS, STORAGE_PATHS } from "@/lib/constants";
 import { createRecord, deleteRecord, listRecords, updateRecord } from "@/lib/crud";
-import { canAssignDeadlines, getRoleTeam, isHeadRole } from "@/lib/roles";
+import { canAssignDeadlines, getRoleTeam } from "@/lib/roles";
 import {
   createDeadlineSchema,
   type CreateDeadlineValues,
@@ -40,20 +40,14 @@ export async function fetchDeadlines(): Promise<DeadlineRow[]> {
   return rows.filter((r) => canViewDeadline(profile, r));
 }
 
-/** Creates a new team deadline (Admins for any team, Team Heads for their own team). */
+/** Creates a new team deadline (Admins only). */
 export async function createDeadline(input: CreateDeadlineValues): Promise<DeadlineRow> {
   const profile = await requireRole(ROLE_GROUPS.ALL, { redirectOnFail: false });
   if (!canAssignDeadlines(profile.role)) {
-    throw new Error("Only Admins and Team Heads can assign deadlines.");
+    throw new Error("Only Admins can assign deadlines.");
   }
 
   const parsed = createDeadlineSchema.parse(input);
-  if (isHeadRole(profile.role)) {
-    const headTeam = getRoleTeam(profile.role);
-    if (!headTeam || parsed.team !== headTeam) {
-      throw new Error("Team Heads can only assign deadlines for their own team.");
-    }
-  }
 
   const checklist: DeadlineChecklistItem[] = (parsed.checklist ?? []).map((text) => ({
     id: crypto.randomUUID(),
@@ -163,7 +157,7 @@ export async function toggleDeadlineChecklistItem(
   });
 }
 
-/** Deletes a deadline (Admins for any deadline, Team Heads for their own team). */
+/** Deletes a deadline (Admins only). */
 export async function deleteDeadline(id: string): Promise<void> {
   const profile = await requireRole(ROLE_GROUPS.ALL, { redirectOnFail: false });
   if (!canAssignDeadlines(profile.role)) {
@@ -173,11 +167,6 @@ export async function deleteDeadline(id: string): Promise<void> {
   await deleteRecord<DeadlineRow>({
     table: DB_TABLES.deadlines,
     match: { id },
-    authorize: (row) => {
-      if (isHeadRole(profile.role) && row.team !== getRoleTeam(profile.role)) {
-        throw new Error("Team Heads can only delete deadlines for their own team.");
-      }
-    },
     normalize: normalizeDeadlineRow,
     fallback: {
       storagePath: STORAGE_PATHS.deadlines,

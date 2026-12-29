@@ -2,6 +2,7 @@
 
 import { requireRole } from "@/lib/auth";
 import {
+  BRANCH_ALIASES,
   DB_TABLES,
   MEMBERSHIP_API_BASE,
   MEMBERSHIP_ENDPOINTS,
@@ -114,6 +115,73 @@ function buildEmptyRows(): RegistrationDeptRow[] {
   }));
 }
 
+function normalizeDepartment(raw: unknown): string {
+  const key = String(raw ?? "")
+    .toLowerCase()
+    .replace(/&/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  if (!key) return "Other";
+  return BRANCH_ALIASES[key] ?? String(raw).trim();
+}
+
+type YearField = "year1" | "year2" | "year3" | "year4" | "year5";
+
+function normalizeYearField(raw: unknown, department: string): YearField | null {
+  const str = String(raw ?? "").toLowerCase().trim();
+  if (!str) return null;
+  if (/\b(1|1st|first|s1|s2)\b/.test(str)) return "year1";
+  if (/\b(2|2nd|second|s3|s4)\b/.test(str)) return "year2";
+  if (/\b(3|3rd|third|s5|s6)\b/.test(str)) return "year3";
+  if (/\b(4|4th|fourth|s7|s8)\b/.test(str)) return "year4";
+  if (/\b(5|5th|fifth|s9|s10)\b/.test(str)) return department === "Arch" ? "year5" : null;
+  return null;
+}
+
+/** Aggregates raw /api/getmembers records into PII-free department-by-year counts. */
+function aggregateMembersToStats(
+  rawMembers: Array<{ branch?: unknown; year?: unknown; createdAt?: unknown }>,
+  now: Date,
+): LiveMembershipData {
+  const rowMap = new Map<string, RegistrationDeptRow>();
+  for (const row of buildEmptyRows()) {
+    rowMap.set(row.department, row);
+  }
+
+  let latestMs: number | null = null;
+  let unbucketedCount = 0;
+
+  for (const member of rawMembers) {
+    const ms = parseTimestamp(member.createdAt);
+    if (ms !== null && (latestMs === null || ms > latestMs)) {
+      latestMs = ms;
+    }
+
+    const dept = normalizeDepartment(member.branch);
+    const yearField = normalizeYearField(member.year, dept);
+    if (!yearField) {
+      unbucketedCount += 1;
+      continue;
+    }
+
+    let row = rowMap.get(dept);
+    if (!row) {
+      row = { department: dept, year1: 0, year2: 0, year3: 0, year4: 0, year5: 0 };
+      rowMap.set(dept, row);
+    }
+    row[yearField] += 1;
+  }
+
+  const updatedAtIso = latestMs !== null ? new Date(latestMs).toISOString() : now.toISOString();
+  return {
+    totalCount: rawMembers.length,
+    reportDate: formatDDMMYYYY(updatedAtIso),
+    updatedAtIso,
+    rows: Array.from(rowMap.values()),
+    unbucketedCount,
+  };
+}
+
 interface BackendStatsPayload {
   total?: unknown;
   updatedAt?: unknown;
@@ -128,7 +196,7 @@ interface BackendStatsPayload {
   }>;
 }
 
-/** Fetches PII-free aggregate membership statistics from authenticated /api/getstats. */
+/** Fetches PII-free aggregate membership statistics (uses /api/getstats, falls back to aggregating /api/getmembers). */
 export async function fetchLiveMembershipData(): Promise<LiveMembershipData> {
   await requireRole(ROLE_GROUPS.REG, { redirectOnFail: false });
   const now = new Date();
@@ -149,47 +217,70 @@ export async function fetchLiveMembershipData(): Promise<LiveMembershipData> {
     if (res.status === 503) {
       throw new Error("Membership API is unavailable or misconfigured (HTTP 503). Check ADMIN_API_KEY and Upstash Redis.");
     }
-    if (!res.ok) {
+
+    if (res.ok) {
+      const contentType = res.headers.get("content-type") ?? "";
+      if (contentType.includes("application/json")) {
+        const payload = (await res.json()) as BackendStatsPayload;
+        if (payload && Array.isArray(payload.byDepartmentAndYear)) {
+          const rows: RegistrationDeptRow[] = payload.byDepartmentAndYear.map((r) => ({
+            department: String(r.department ?? "Other"),
+            year1: Math.max(0, Math.floor(Number(r.year1) || 0)),
+            year2: Math.max(0, Math.floor(Number(r.year2) || 0)),
+            year3: Math.max(0, Math.floor(Number(r.year3) || 0)),
+            year4: Math.max(0, Math.floor(Number(r.year4) || 0)),
+            year5: Math.max(0, Math.floor(Number(r.year5) || 0)),
+          }));
+
+          const totalCount = Math.max(0, Math.floor(Number(payload.total) || 0));
+          const unbucketedCount = Math.max(0, Math.floor(Number(payload.unbucketedCount) || 0));
+          const updatedAtIso =
+            typeof payload.updatedAt === "string" && parseTimestamp(payload.updatedAt) !== null
+              ? payload.updatedAt
+              : now.toISOString();
+
+          return {
+            totalCount,
+            reportDate: formatDDMMYYYY(updatedAtIso),
+            updatedAtIso,
+            rows: rows.length > 0 ? rows : buildEmptyRows(),
+            unbucketedCount,
+          };
+        }
+      }
+    } else if (res.status !== 404) {
       throw new Error(`Membership stats API returned HTTP ${res.status}.`);
     }
 
-    const contentType = res.headers.get("content-type") ?? "";
-    if (!contentType.includes("application/json")) {
-      throw new Error(
-        "Membership stats API returned a non-JSON response. Verify MEMBERSHIP_API_URL points to the updated backend with /api/getstats.",
-      );
+    // Fallback: backend deployment does not expose /api/getstats yet — aggregate /api/getmembers server-side (PII-free output).
+    const membersRes = await fetch(`${baseUrl}${MEMBERSHIP_ENDPOINTS.members}`, {
+      method: "GET",
+      headers: authHeaders,
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (membersRes.status === 401) {
+      throw new Error("Membership API rejected MEMBERSHIP_API_KEY (HTTP 401).");
+    }
+    if (membersRes.status === 503) {
+      throw new Error("Membership API is unavailable or misconfigured (HTTP 503). Check ADMIN_API_KEY and Upstash Redis.");
+    }
+    if (!membersRes.ok) {
+      throw new Error(`Membership API returned HTTP ${membersRes.status}.`);
     }
 
-    const payload = (await res.json()) as BackendStatsPayload;
-    if (!payload || !Array.isArray(payload.byDepartmentAndYear)) {
-      throw new Error(
-        "Unexpected response format from membership stats API. Verify MEMBERSHIP_API_URL points to the updated backend (not the legacy deployment without /api/getstats).",
-      );
+    const rawMembers = (await membersRes.json()) as Array<{
+      branch?: unknown;
+      year?: unknown;
+      createdAt?: unknown;
+    }>;
+
+    if (!Array.isArray(rawMembers)) {
+      throw new Error("Unexpected response format from membership backend.");
     }
 
-    const rows: RegistrationDeptRow[] = payload.byDepartmentAndYear.map((r) => ({
-      department: String(r.department ?? "Other"),
-      year1: Math.max(0, Math.floor(Number(r.year1) || 0)),
-      year2: Math.max(0, Math.floor(Number(r.year2) || 0)),
-      year3: Math.max(0, Math.floor(Number(r.year3) || 0)),
-      year4: Math.max(0, Math.floor(Number(r.year4) || 0)),
-      year5: Math.max(0, Math.floor(Number(r.year5) || 0)),
-    }));
-
-    const totalCount = Math.max(0, Math.floor(Number(payload.total) || 0));
-    const unbucketedCount = Math.max(0, Math.floor(Number(payload.unbucketedCount) || 0));
-    const updatedAtIso =
-      typeof payload.updatedAt === "string" && parseTimestamp(payload.updatedAt) !== null
-        ? payload.updatedAt
-        : now.toISOString();
-
-    return {
-      totalCount,
-      reportDate: formatDDMMYYYY(updatedAtIso),
-      updatedAtIso,
-      rows: rows.length > 0 ? rows : buildEmptyRows(),
-      unbucketedCount,
-    };
+    return aggregateMembersToStats(rawMembers, now);
   } catch (err) {
     return {
       totalCount: 0,
@@ -395,14 +486,4 @@ export async function deleteAthenaRegEvent(id: string): Promise<void> {
   const supabase = await createClient();
   const { error } = await supabase.from(DB_TABLES.athenaRegs).delete().eq("id", id);
   if (error) assertAthenaRegsError(error.message);
-}
-
-export const getMembershipCount = async () => {
-
-  try {
-    const response = await fetch(`${process.env.MEMBERSHIP_API_URL}/api/getcount`)
-    console.log(await response.json())
-
-  } catch (error) { console.log(error) }
-
 }

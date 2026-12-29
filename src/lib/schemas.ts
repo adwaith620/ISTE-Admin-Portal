@@ -45,6 +45,16 @@ export const eventPosterSchema = z.object({
 
 export type EventPoster = z.infer<typeof eventPosterSchema>;
 
+/** Prepends "₹" when a registration fee is entered as a plain number (e.g. "50" -> "₹50"). */
+export function formatRegFee(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^\d[\d,]*(?:\.\d{1,2})?$/.test(trimmed)) {
+    return `₹${trimmed}`;
+  }
+  return trimmed;
+}
+
 export const eventFormSchema = z.object({
   id: z.string().uuid().optional(),
   site: siteSchema,
@@ -57,9 +67,14 @@ export const eventFormSchema = z.object({
     .toLowerCase()
     .refine((v) => !v || SLUG_REGEX.test(v), "Slug must use lowercase letters, numbers, and hyphens only")
     .optional(),
-  event_date: z.string().trim().optional(),
+  event_date: z.string().trim().min(1, "Event date is required"),
   venue: z.string().trim().optional(),
-  reg_fee: z.string().trim().max(120).optional(),
+  reg_fee: z
+    .string()
+    .trim()
+    .max(120)
+    .transform((v) => (v ? formatRegFee(v) : v))
+    .optional(),
   reg_deadline: z.string().trim().max(120).optional(),
   registration_open: z.boolean().optional().default(false),
   registration_link: z

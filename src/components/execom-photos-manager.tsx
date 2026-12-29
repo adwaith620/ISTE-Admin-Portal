@@ -428,7 +428,7 @@ export function ExecomPhotosManager({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex flex-col gap-1">
             <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-              Execom Members &amp; Photos
+              Team Members
             </h1>
             <p className="text-sm text-zinc-500 dark:text-zinc-400">
               Manage active roster, ordering, historical archives, and portraits.

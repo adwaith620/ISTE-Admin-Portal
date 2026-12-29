@@ -63,7 +63,7 @@ const NAV_ITEMS: NavItem[] = [
     allowedRoles: ROLE_GROUPS.TECH,
   },
   {
-    label: "Execom Photos",
+    label: "Team Members",
     badge: "Tech",
     href: "/admin/execom-photos",
     matchPrefix: "/admin/execom-photos",

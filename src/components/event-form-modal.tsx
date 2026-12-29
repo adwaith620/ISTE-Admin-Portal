@@ -6,9 +6,39 @@ import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, ImageIcon, PlusIcon, Tras
 import { useDeleteEvent, useSaveEvent } from "@/hooks/use-events";
 import { STORAGE_BUCKETS } from "@/lib/constants";
 import { compressPosterToWebP, verifyPublicImageAccessible } from "@/lib/image";
-import { eventFormSchema, type EventPoster, type EventRow, type EventStatus } from "@/lib/schemas";
+import {
+  eventFormSchema,
+  formatRegFee,
+  type EventPoster,
+  type EventRow,
+  type EventStatus,
+} from "@/lib/schemas";
 import { SITE_CONFIG, type SiteKey } from "@/lib/site-config";
 import { createClient } from "@/lib/supabase/client";
+
+interface CoordinatorEntry {
+  name: string;
+  phone: string;
+}
+
+function parseCoordinator(raw: string): CoordinatorEntry {
+  const trimmed = raw.trim();
+  if (!trimmed) return { name: "", phone: "" };
+  const sepIndex = trimmed.indexOf(":");
+  if (sepIndex === -1) return { name: trimmed, phone: "" };
+  return {
+    name: trimmed.slice(0, sepIndex).trim(),
+    phone: trimmed.slice(sepIndex + 1).trim(),
+  };
+}
+
+function serializeCoordinator(entry: CoordinatorEntry): string {
+  const name = entry.name.trim();
+  const phone = entry.phone.trim();
+  if (!name && !phone) return "";
+  if (name && phone) return `${name}: ${phone}`;
+  return name || phone;
+}
 
 interface EventFormModalProps {
   site: SiteKey;
@@ -51,10 +81,10 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
     event?.registration_open ?? false,
   );
   const [registrationLink, setRegistrationLink] = useState(event?.registration_link ?? "");
-  const [coordinators, setCoordinators] = useState<string[]>(() =>
+  const [coordinators, setCoordinators] = useState<CoordinatorEntry[]>(() =>
     event?.program_coordinators && event.program_coordinators.length > 0
-      ? event.program_coordinators
-      : [""],
+      ? event.program_coordinators.map(parseCoordinator)
+      : [{ name: "", phone: "" }],
   );
   const [status, setStatus] = useState<EventStatus>(event?.status ?? defaultStatus);
   const [posters, setPosters] = useState<EventPoster[]>(() => getInitialPosters(event));
@@ -173,18 +203,18 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
     setPosters((prev) => prev.map((p, i) => (i === index ? { ...p, label } : p)));
   }
 
-  function handleCoordinatorChange(index: number, val: string) {
-    setCoordinators((prev) => prev.map((c, i) => (i === index ? val : c)));
+  function handleCoordinatorChange(index: number, field: keyof CoordinatorEntry, val: string) {
+    setCoordinators((prev) => prev.map((c, i) => (i === index ? { ...c, [field]: val } : c)));
   }
 
   function handleAddCoordinator() {
-    setCoordinators((prev) => [...prev, ""]);
+    setCoordinators((prev) => [...prev, { name: "", phone: "" }]);
   }
 
   function handleRemoveCoordinator(index: number) {
     setCoordinators((prev) => {
       const next = prev.filter((_, i) => i !== index);
-      return next.length > 0 ? next : [""];
+      return next.length > 0 ? next : [{ name: "", phone: "" }];
     });
   }
 
@@ -204,9 +234,16 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
     e.preventDefault();
     setError(null);
 
+    if (!dateStr.trim()) {
+      setError("Event date is required.");
+      return;
+    }
+
     const primary = posters[0] ?? null;
     const formattedDate = formatEventDateTime(dateStr, hour, minute, period);
-    const cleanedCoordinators = coordinators.map((c) => c.trim()).filter(Boolean);
+    const cleanedCoordinators = coordinators.map(serializeCoordinator).filter(Boolean);
+    const normalizedFee = formatRegFee(regFee);
+    if (normalizedFee !== regFee) setRegFee(normalizedFee);
 
     const parsedOrder = Number.parseInt(displayOrder, 10);
     const candidate = {
@@ -216,9 +253,9 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
       title,
       description,
       slug,
-      event_date: formattedDate || (event?.event_date ?? ""),
+      event_date: formattedDate,
       venue,
-      reg_fee: regFee,
+      reg_fee: normalizedFee,
       reg_deadline: regDeadline,
       registration_open: registrationOpen,
       registration_link: registrationLink,
@@ -442,7 +479,7 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="event-date" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                  Date
+                  Date <span className="text-red-500">*</span>
                 </label>
                 <CalendarDateInput
                   id="event-date"
@@ -548,20 +585,29 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
               </div>
               <div className="flex flex-col gap-2">
                 {coordinators.map((coord, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
+                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-[1fr_10rem_auto] items-center gap-2">
                     <input
                       type="text"
-                      value={coord}
-                      onChange={(e) => handleCoordinatorChange(idx, e.target.value)}
+                      value={coord.name}
+                      onChange={(e) => handleCoordinatorChange(idx, "name", e.target.value)}
                       placeholder={`Coordinator ${idx + 1} name`}
-                      className="flex-1 h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                      aria-label={`Coordinator ${idx + 1} name`}
+                      className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                    />
+                    <input
+                      type="tel"
+                      value={coord.phone}
+                      onChange={(e) => handleCoordinatorChange(idx, "phone", e.target.value)}
+                      placeholder="Phone number"
+                      aria-label={`Coordinator ${idx + 1} phone number`}
+                      className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm tabular-nums text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
                     />
                     {coordinators.length > 1 && (
                       <button
                         type="button"
                         onClick={() => handleRemoveCoordinator(idx)}
                         aria-label="Remove coordinator"
-                        className="w-9 h-9 rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-400 hover:text-red-600 dark:hover:text-red-400 inline-flex items-center justify-center"
+                        className="w-9 h-9 rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-400 hover:text-red-600 dark:hover:text-red-400 inline-flex items-center justify-center justify-self-end"
                       >
                         <TrashIcon className="w-3.5 h-3.5" />
                       </button>
@@ -627,6 +673,7 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
                     type="text"
                     value={regFee}
                     onChange={(e) => setRegFee(e.target.value)}
+                    onBlur={(e) => setRegFee(formatRegFee(e.target.value))}
                     placeholder="e.g. Free / ₹50"
                     className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
                   />
@@ -635,13 +682,11 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
                   <label htmlFor="event-deadline" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
                     Registration Deadline <span className="text-zinc-400 font-normal">(optional)</span>
                   </label>
-                  <input
+                  <CalendarDateInput
                     id="event-deadline"
-                    type="text"
                     value={regDeadline}
-                    onChange={(e) => setRegDeadline(e.target.value)}
-                    placeholder="e.g. 10 July 2026"
-                    className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                    onChange={setRegDeadline}
+                    placeholder="Pick deadline date"
                   />
                 </div>
               </div>

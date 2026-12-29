@@ -1,14 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   addAthenaRegEvent,
   deleteAthenaRegEvent,
   fetchAthenaEventRegs,
   fetchLiveMembershipData,
   fetchLiveMembershipStudents,
-  getMembershipCount,
   updateAthenaRegCount,
   type AthenaEventRegRow,
   type LiveMembershipData,
@@ -194,10 +193,6 @@ export function RegistrationsBoard({
     }
   }
 
-  const getCount = async () => {
-    await getMembershipCount()
-  }
-  useEffect(() => { getCount() }, [])
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">
       <PortalHeader profile={profile} />
@@ -524,7 +519,7 @@ export function RegistrationsBoard({
                 <div className="py-12 px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
                   {canIssueAthenaEvents
                     ? "No Athena events issued yet. Add one above."
-                    : "No Athena events issued yet by Reg Head."}
+                    : "No Athena events issued yet."}
                 </div>
               ) : (
                 <div className="overflow-x-auto">

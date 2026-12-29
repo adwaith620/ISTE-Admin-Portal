@@ -1,42 +1,32 @@
 /**
  * Centralized constants and short role codes used across the portal.
  * Short role code legend:
- *   a    = Admin
- *   pr   = Public Relations        prh  = PR Head
- *   t    = Tech                    th   = Tech Head
- *   f    = Finance                 fh   = Finance Head
- *   r    = Registration            rh   = Registration Head
- *   pc   = Program Coordinator     pch  = PC Head
- *   sr   = Student Representative  srh  = SR Head
- *   d    = Design                  dh   = Design Head
- *   ex   = Execom Member
- *   lpc  = Leap PC                 lpch = Leap PC Head
- *   doc  = Documentation           doch = Doc Head
- *   op   = Operations              oph  = Operations Head
+ *   a   = Admin
+ *   pr  = Public Relations
+ *   t   = Tech
+ *   f   = Finance
+ *   r   = Registration
+ *   pc  = Program Coordinator
+ *   sr  = Student Representative
+ *   d   = Design
+ *   ex  = Execom Member
+ *   lpc = Leap PC
+ *   doc = Documentation
+ *   op  = Operations
  */
 export const R = {
   a: "admin", // Admin
   pr: "pr", // Public Relations
-  prh: "pr-head", // PR Head
   t: "tech", // Tech
-  th: "tech-head", // Tech Head
   f: "finance", // Finance
-  fh: "finance-head", // Finance Head
   r: "reg", // Registration
-  rh: "reg-head", // Registration Head
   pc: "pc", // Program Coordinator
-  pch: "pc-head", // PC Head
   sr: "sr", // Student Representative
-  srh: "sr-head", // SR Head
   d: "design", // Design
-  dh: "design-head", // Design Head
   ex: "execom", // Execom Member
   lpc: "leap-pc", // Leap PC
-  lpch: "leap-pc-head", // Leap PC Head
   doc: "doc", // Documentation
-  doch: "doc-head", // Doc Head
   op: "operations", // Operations
-  oph: "operations-head", // Operations Head
 } as const;
 
 export type RoleCode = keyof typeof R;
@@ -46,52 +36,32 @@ export type UserRole = (typeof R)[RoleCode];
 export const USER_ROLES = [
   R.a,
   R.pr,
-  R.prh,
   R.t,
-  R.th,
   R.f,
-  R.fh,
   R.r,
-  R.rh,
   R.pc,
-  R.pch,
   R.sr,
-  R.srh,
   R.d,
-  R.dh,
   R.ex,
   R.lpc,
-  R.lpch,
   R.doc,
-  R.doch,
   R.op,
-  R.oph,
 ] as const;
 
 /** Human-readable display labels keyed by role value. */
 export const ROLE_LABELS: Record<UserRole, string> = {
   [R.a]: "Admin",
   [R.pr]: "PR",
-  [R.prh]: "PR Head",
   [R.t]: "Tech",
-  [R.th]: "Tech Head",
   [R.f]: "Finance",
-  [R.fh]: "Finance Head",
   [R.r]: "Reg",
-  [R.rh]: "Reg Head",
   [R.pc]: "PC",
-  [R.pch]: "PC Head",
   [R.sr]: "SR",
-  [R.srh]: "SR Head",
   [R.d]: "Design",
-  [R.dh]: "Design Head",
   [R.ex]: "Execom Member",
   [R.lpc]: "Leap PC",
-  [R.lpch]: "Leap PC Head",
   [R.doc]: "Doc",
-  [R.doch]: "Doc Head",
   [R.op]: "Operations",
-  [R.oph]: "Operations Head",
 };
 
 /** Valid teams for deadline assignment and filtering. */
@@ -114,26 +84,16 @@ export type DeadlineTeam = (typeof DEADLINE_TEAMS)[number];
 /** Maps each user role to its corresponding deadline team. */
 export const ROLE_TO_TEAM: Partial<Record<UserRole, DeadlineTeam>> = {
   [R.pr]: "PR",
-  [R.prh]: "PR",
   [R.t]: "Tech",
-  [R.th]: "Tech",
   [R.f]: "Finance",
-  [R.fh]: "Finance",
   [R.r]: "Registration",
-  [R.rh]: "Registration",
   [R.pc]: "PC",
-  [R.pch]: "PC",
   [R.sr]: "SR",
-  [R.srh]: "SR",
   [R.d]: "Design",
-  [R.dh]: "Design",
   [R.ex]: "Execom Members",
   [R.lpc]: "Leap PC",
-  [R.lpch]: "Leap PC",
   [R.doc]: "Doc",
-  [R.doch]: "Doc",
   [R.op]: "Operations",
-  [R.oph]: "Operations",
 };
 
 /** Reusable permission groups for routes, navigation, and server actions. */
@@ -142,11 +102,11 @@ export const ROLE_GROUPS: Record<
   UserRole[]
 > = {
   ADMIN: [R.a],
-  EVENTS: [R.a, R.pr, R.prh, R.t, R.th],
-  TECH: [R.a, R.t, R.th],
-  REG: [R.a, R.r, R.rh],
-  REG_ADMIN: [R.a, R.rh],
-  FINANCE: [R.a, R.f, R.fh],
+  EVENTS: [R.a, R.pr, R.t],
+  TECH: [R.a, R.t],
+  REG: [R.a, R.r],
+  REG_ADMIN: [R.a, R.r],
+  FINANCE: [R.a, R.f],
   ALL: [...USER_ROLES],
 };
 

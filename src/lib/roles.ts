@@ -19,20 +19,15 @@ export function getRoleTeam(role: UserRole): DeadlineTeam | null {
   return ROLE_TO_TEAM[role] ?? null;
 }
 
-/** Checks if the given role is a team head role. */
-export function isHeadRole(role: UserRole): boolean {
-  return role.endsWith("-head");
-}
-
 /** Checks whether the role is permitted to create or delete deadlines. */
 export function canAssignDeadlines(role: UserRole): boolean {
-  return role === R.a || isHeadRole(role);
+  return role === R.a;
 }
 
 /** Returns the default landing route for a user role. */
 export function getDefaultHomePath(role: UserRole): string {
   if (hasRole(role, ROLE_GROUPS.EVENTS)) return "/";
-  if (role === R.r || role === R.rh) return "/admin/registrations";
-  if (role === R.f || role === R.fh) return "/admin/finance";
+  if (role === R.r) return "/admin/registrations";
+  if (role === R.f) return "/admin/finance";
   return "/admin/deadlines";
 }

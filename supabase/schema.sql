@@ -11,36 +11,40 @@ create table if not exists public.profiles (
   email text unique not null,
   role text not null check (role in (
     'admin',
-    'pr', 'pr-head',
-    'tech', 'tech-head',
-    'finance', 'finance-head',
-    'reg', 'reg-head',
-    'pc', 'pc-head',
-    'sr', 'sr-head',
-    'design', 'design-head',
+    'pr',
+    'tech',
+    'finance',
+    'reg',
+    'pc',
+    'sr',
+    'design',
     'execom',
-    'leap-pc', 'leap-pc-head',
-    'doc', 'doc-head',
-    'operations', 'operations-head'
+    'leap-pc',
+    'doc',
+    'operations'
   )) default 'pr',
   created_at timestamptz not null default now()
 );
+
+update public.profiles
+set role = regexp_replace(role, '-head$', '')
+where role like '%-head';
 
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles
   add constraint profiles_role_check check (role in (
     'admin',
-    'pr', 'pr-head',
-    'tech', 'tech-head',
-    'finance', 'finance-head',
-    'reg', 'reg-head',
-    'pc', 'pc-head',
-    'sr', 'sr-head',
-    'design', 'design-head',
+    'pr',
+    'tech',
+    'finance',
+    'reg',
+    'pc',
+    'sr',
+    'design',
     'execom',
-    'leap-pc', 'leap-pc-head',
-    'doc', 'doc-head',
-    'operations', 'operations-head'
+    'leap-pc',
+    'doc',
+    'operations'
   ));
 
 -- 2. Events Table
@@ -112,26 +116,16 @@ set search_path = public
 as $$
   select case public.current_user_role()
     when 'pr' then 'PR'
-    when 'pr-head' then 'PR'
     when 'tech' then 'Tech'
-    when 'tech-head' then 'Tech'
     when 'finance' then 'Finance'
-    when 'finance-head' then 'Finance'
     when 'reg' then 'Registration'
-    when 'reg-head' then 'Registration'
     when 'pc' then 'PC'
-    when 'pc-head' then 'PC'
     when 'sr' then 'SR'
-    when 'sr-head' then 'SR'
     when 'design' then 'Design'
-    when 'design-head' then 'Design'
     when 'execom' then 'Execom Members'
     when 'leap-pc' then 'Leap PC'
-    when 'leap-pc-head' then 'Leap PC'
     when 'doc' then 'Doc'
-    when 'doc-head' then 'Doc'
     when 'operations' then 'Operations'
-    when 'operations-head' then 'Operations'
     else null
   end;
 $$;
@@ -247,7 +241,7 @@ create policy "Users read own profile"
   to authenticated
   using (auth.uid() = id);
 
--- Events RLS: public read; admin, pr, pr-head, tech, tech-head can insert/update/delete
+-- Events RLS: public read; admin, pr, tech can insert/update/delete
 drop policy if exists "Public read events" on public.events;
 create policy "Public read events"
   on public.events
@@ -260,10 +254,10 @@ create policy "Team manage events"
   on public.events
   for all
   to authenticated
-  using (public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head'))
-  with check (public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head'));
+  using (public.current_user_role() in ('admin', 'pr', 'tech'))
+  with check (public.current_user_role() in ('admin', 'pr', 'tech'));
 
--- Execom Members RLS: public read; admin, tech, tech-head can manage
+-- Execom Members RLS: public read; admin, tech can manage
 drop policy if exists "Public read execom members" on public.execom_members;
 create policy "Public read execom members"
   on public.execom_members
@@ -276,10 +270,10 @@ create policy "Tech and Admin manage execom members"
   on public.execom_members
   for all
   to authenticated
-  using (public.current_user_role() in ('admin', 'tech', 'tech-head'))
-  with check (public.current_user_role() in ('admin', 'tech', 'tech-head'));
+  using (public.current_user_role() in ('admin', 'tech'))
+  with check (public.current_user_role() in ('admin', 'tech'));
 
--- Membership QRs RLS: public read; admin, tech, tech-head can manage
+-- Membership QRs RLS: public read; admin, tech can manage
 drop policy if exists "Public read membership qrs" on public.membership_qrs;
 create policy "Public read membership qrs"
   on public.membership_qrs
@@ -292,10 +286,10 @@ create policy "Tech and Admin manage membership qrs"
   on public.membership_qrs
   for all
   to authenticated
-  using (public.current_user_role() in ('admin', 'tech', 'tech-head'))
-  with check (public.current_user_role() in ('admin', 'tech', 'tech-head'));
+  using (public.current_user_role() in ('admin', 'tech'))
+  with check (public.current_user_role() in ('admin', 'tech'));
 
--- Event Deadlines RLS: team-isolated read/update; admins & own-team heads can insert/delete
+-- Event Deadlines RLS: team-isolated read/update; admins only can insert/delete
 drop policy if exists "Authenticated read deadlines" on public.event_deadlines;
 create policy "Authenticated read deadlines"
   on public.event_deadlines
@@ -309,31 +303,19 @@ create policy "Authenticated read deadlines"
 
 drop policy if exists "Admins insert deadlines" on public.event_deadlines;
 drop policy if exists "Admins and Heads insert deadlines" on public.event_deadlines;
-create policy "Admins and Heads insert deadlines"
+create policy "Admins insert deadlines"
   on public.event_deadlines
   for insert
   to authenticated
-  with check (
-    public.current_user_role() = 'admin'
-    or (
-      public.current_user_role() like '%-head'
-      and team = public.current_user_team()
-    )
-  );
+  with check (public.current_user_role() = 'admin');
 
 drop policy if exists "Admins delete deadlines" on public.event_deadlines;
 drop policy if exists "Admins and Heads delete deadlines" on public.event_deadlines;
-create policy "Admins and Heads delete deadlines"
+create policy "Admins delete deadlines"
   on public.event_deadlines
   for delete
   to authenticated
-  using (
-    public.current_user_role() = 'admin'
-    or (
-      public.current_user_role() like '%-head'
-      and team = public.current_user_team()
-    )
-  );
+  using (public.current_user_role() = 'admin');
 
 drop policy if exists "Members update deadline status" on public.event_deadlines;
 create policy "Members update deadline status"
@@ -367,7 +349,7 @@ create policy "Public read event posters"
   to public
   using (bucket_id = 'event-posters');
 
--- Event posters (iste, athena): admin, pr, pr-head, tech, tech-head
+-- Event posters (iste, athena): admin, pr, tech
 drop policy if exists "Team upload event posters" on storage.objects;
 create policy "Team upload event posters"
   on storage.objects
@@ -376,7 +358,7 @@ create policy "Team upload event posters"
   with check (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head')
+    and public.current_user_role() in ('admin', 'pr', 'tech')
   );
 
 drop policy if exists "Team update event posters" on storage.objects;
@@ -387,12 +369,12 @@ create policy "Team update event posters"
   using (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head')
+    and public.current_user_role() in ('admin', 'pr', 'tech')
   )
   with check (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head')
+    and public.current_user_role() in ('admin', 'pr', 'tech')
   );
 
 drop policy if exists "Team delete event posters" on storage.objects;
@@ -403,10 +385,10 @@ create policy "Team delete event posters"
   using (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('iste', 'athena')
-    and public.current_user_role() in ('admin', 'pr', 'pr-head', 'tech', 'tech-head')
+    and public.current_user_role() in ('admin', 'pr', 'tech')
   );
 
--- Membership QR & Execom images (qr/, execom/): admin, tech, tech-head only
+-- Membership QR & Execom images (qr/, execom/): admin, tech only
 drop policy if exists "Tech upload membership qrs" on storage.objects;
 create policy "Tech upload membership qrs"
   on storage.objects
@@ -415,7 +397,7 @@ create policy "Tech upload membership qrs"
   with check (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('qr', 'execom')
-    and public.current_user_role() in ('admin', 'tech', 'tech-head')
+    and public.current_user_role() in ('admin', 'tech')
   );
 
 drop policy if exists "Tech update membership qrs" on storage.objects;
@@ -426,12 +408,12 @@ create policy "Tech update membership qrs"
   using (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('qr', 'execom')
-    and public.current_user_role() in ('admin', 'tech', 'tech-head')
+    and public.current_user_role() in ('admin', 'tech')
   )
   with check (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('qr', 'execom')
-    and public.current_user_role() in ('admin', 'tech', 'tech-head')
+    and public.current_user_role() in ('admin', 'tech')
   );
 
 drop policy if exists "Tech delete membership qrs" on storage.objects;
@@ -442,5 +424,5 @@ create policy "Tech delete membership qrs"
   using (
     bucket_id = 'event-posters'
     and (storage.foldername(name))[1] in ('qr', 'execom')
-    and public.current_user_role() in ('admin', 'tech', 'tech-head')
+    and public.current_user_role() in ('admin', 'tech')
   );

@@ -11,7 +11,7 @@ import { CalendarDateInput } from "@/components/date-time-picker";
 import { PlusIcon, TrashIcon } from "@/components/icons";
 import { PortalHeader } from "@/components/portal-header";
 import { R } from "@/lib/constants";
-import { canAssignDeadlines, getRoleTeam, isHeadRole } from "@/lib/roles";
+import { canAssignDeadlines, getRoleTeam } from "@/lib/roles";
 import {
   createDeadlineSchema,
   DEADLINE_TEAMS,
@@ -71,7 +71,6 @@ export function DeadlinesManager({
   initialDeadlines: DeadlineRow[];
 }) {
   const isAdmin = profile.role === R.a;
-  const isHead = isHeadRole(profile.role);
   const canCreate = canAssignDeadlines(profile.role);
   const myTeam = getRoleTeam(profile.role);
 
@@ -80,9 +79,7 @@ export function DeadlinesManager({
 
   // Add deadline form
   const [eventTitle, setEventTitle] = useState("");
-  const [team, setTeam] = useState<DeadlineTeam>(() =>
-    isHead && myTeam ? myTeam : "Tech",
-  );
+  const [team, setTeam] = useState<DeadlineTeam>("Tech");
   const [taskTitle, setTaskTitle] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [checklistInputs, setChecklistInputs] = useState<string[]>([]);
@@ -105,7 +102,7 @@ export function DeadlinesManager({
     e.preventDefault();
     setError(null);
 
-    const targetTeam = isHead && myTeam ? myTeam : team;
+    const targetTeam = team;
     const cleanedChecklist = checklistInputs.map((s) => s.trim()).filter(Boolean);
 
     const parsed = createDeadlineSchema.safeParse({
@@ -252,9 +249,7 @@ export function DeadlinesManager({
               <p className="text-sm text-zinc-500 dark:text-zinc-400">
                 {isAdmin
                   ? "Assign event deadlines to any team or Common, and track progress."
-                  : isHead && myTeam
-                    ? `Assign deadlines for ${myTeam} and update status on ${myTeam} & Common tasks.`
-                    : `View ${myTeam ?? "Common"} & Common deadlines and update your progress.`}
+                  : `View ${myTeam ?? "Common"} & Common deadlines and update your progress.`}
               </p>
             </div>
 
@@ -289,8 +284,7 @@ export function DeadlinesManager({
                 const currentValue = drafts[item.id] ?? item.status_note;
                 const isDirty = currentValue !== item.status_note;
                 const meter = getDeadlineMeter(item.created_at, item.due_date);
-                const canDeleteItem =
-                  isAdmin || (isHead && myTeam !== null && item.team === myTeam);
+                const canDeleteItem = isAdmin;
 
                 return (
                   <article
@@ -442,28 +436,18 @@ export function DeadlinesManager({
                 <label htmlFor="dl-team" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
                   Team
                 </label>
-                {isHead && myTeam ? (
-                  <input
-                    id="dl-team"
-                    type="text"
-                    readOnly
-                    value={myTeam}
-                    className="w-full h-9 rounded-md bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 px-3 text-sm font-medium text-zinc-700 dark:text-zinc-200"
-                  />
-                ) : (
-                  <select
-                    id="dl-team"
-                    value={team}
-                    onChange={(e) => setTeam(e.target.value as DeadlineTeam)}
-                    className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
-                  >
-                    {DEADLINE_TEAMS.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                <select
+                  id="dl-team"
+                  value={team}
+                  onChange={(e) => setTeam(e.target.value as DeadlineTeam)}
+                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                >
+                  {DEADLINE_TEAMS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="flex flex-col gap-1.5">

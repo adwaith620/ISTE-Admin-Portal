@@ -176,6 +176,13 @@ export const EVENT_STATUS_DOTS: Record<EventStatus, string> = {
 export const EXECOM_SENIORITIES = ["senior", "junior", "faculty"] as const;
 export type ExecomSeniority = (typeof EXECOM_SENIORITIES)[number];
 
+/** Default academic year for newly added Execom members. */
+export const DEFAULT_EXECOM_YEAR = "2026-27";
+
+/** URL-safe slug and academic year validation patterns. */
+export const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const ACADEMIC_YEAR_REGEX = /^\d{4}-\d{2}$/;
+
 export const EXECOM_TABS: { key: ExecomSeniority | "all"; label: string }[] = [
   { key: "senior", label: "Senior Execom" },
   { key: "junior", label: "Junior Execom" },
@@ -279,6 +286,7 @@ export const BRANCH_ALIASES: Record<string, string> = {
 export const MEMBERSHIP_API_BASE = "https://membership25-backend-omega.vercel.app";
 export const MEMBERSHIP_ENDPOINTS = {
   count: "/api/getcount",
+  stats: "/api/getstats",
   members: "/api/getmembers",
 } as const;
 export const MEMBERSHIP_REFRESH_INTERVAL_MS = 30_000;
@@ -290,6 +298,7 @@ export const DB_TABLES = {
   qrs: "membership_qrs",
   deadlines: "event_deadlines",
   execom: "execom_members",
+  athenaRegs: "athena_event_registrations",
 } as const;
 
 export const STORAGE_BUCKETS = {

@@ -33,6 +33,50 @@ export async function removeStorageObjects(
   await supabase.storage.from(bucket).remove(unique);
 }
 
+/** Deletes candidate storage paths only when no committed record references them. */
+export async function cleanupUnreferencedStoragePaths(options: {
+  table: string;
+  column: string;
+  candidatePaths: string[];
+  bucket?: string;
+  fallback?: { storagePath: string; defaultData: Array<Record<string, unknown>> };
+  client?: SupabaseClient;
+}): Promise<{ removed: string[]; retained: string[] }> {
+  const unique = Array.from(new Set(options.candidatePaths.filter((p) => Boolean(p && p.trim()))));
+  if (unique.length === 0) return { removed: [], retained: [] };
+
+  const supabase = options.client ?? (await createClient());
+  const referenced = new Set<string>();
+
+  const { data, error } = await supabase.from(options.table).select(options.column);
+  if (error) {
+    if (options.fallback && isMissingTableError(error.message)) {
+      const stored = await readPrivateJson<Array<Record<string, unknown>>>(
+        options.fallback.storagePath,
+        options.fallback.defaultData,
+      );
+      if (Array.isArray(stored)) {
+        for (const row of stored) {
+          const val = row?.[options.column];
+          if (typeof val === "string" && val.trim()) referenced.add(val);
+        }
+      }
+    } else {
+      throw new Error(error.message);
+    }
+  } else {
+    for (const row of (data ?? []) as unknown as Array<Record<string, unknown>>) {
+      const val = row?.[options.column];
+      if (typeof val === "string" && val.trim()) referenced.add(val);
+    }
+  }
+
+  const removed = unique.filter((p) => !referenced.has(p));
+  const retained = unique.filter((p) => referenced.has(p));
+  await removeStorageObjects(removed, options.bucket ?? STORAGE_BUCKETS.publicMedia, supabase);
+  return { removed, retained };
+}
+
 /** Lists records from a Supabase table with optional filters, sorting, normalization, and JSON fallback. */
 export async function listRecords<T>(options: {
   table: string;

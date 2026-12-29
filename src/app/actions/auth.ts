@@ -2,6 +2,8 @@
 
 import { redirect } from "next/navigation";
 import { sendPasswordResetEmail } from "@/lib/mailer";
+import { getDefaultHomePath } from "@/lib/roles";
+import { roleSchema } from "@/lib/schemas";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 
 async function resolveEmail(identifier: string): Promise<string | null> {
@@ -36,16 +38,29 @@ function getTrustedOrigin(): string {
 export async function signInWithIdentifier(identifier: string, password: string) {
   const email = await resolveEmail(identifier);
   if (!email) {
-    return { error: "Invalid username, email, or password." };
+    return { error: "Invalid username, email, or password.", redirectTo: null };
   }
 
   const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) {
-    return { error: "Invalid username, email, or password." };
+    return { error: "Invalid username, email, or password.", redirectTo: null };
   }
 
-  return { error: null };
+  let redirectTo = "/";
+  if (data.user) {
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", data.user.id)
+      .maybeSingle();
+    const parsedRole = roleSchema.safeParse(profile?.role);
+    if (parsedRole.success) {
+      redirectTo = getDefaultHomePath(parsedRole.data);
+    }
+  }
+
+  return { error: null, redirectTo };
 }
 
 export async function sendPasswordReset(identifier: string) {

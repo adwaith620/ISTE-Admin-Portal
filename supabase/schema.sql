@@ -351,7 +351,7 @@ create policy "Members update deadline status"
     or team = public.current_user_team()
   );
 
--- 6. Storage Buckets & Policies
+-- 7. Storage Buckets & Policies
 insert into storage.buckets (id, name, public)
 values ('event-posters', 'event-posters', true)
 on conflict (id) do nothing;

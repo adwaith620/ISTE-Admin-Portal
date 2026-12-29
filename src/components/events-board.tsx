@@ -350,7 +350,7 @@ export function EventsBoard({
 
                   <div className="p-4 flex-1 flex flex-col gap-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 capitalize">
                           <span className={`w-1.5 h-1.5 rounded-full ${EVENT_STATUS_DOTS[event.status]}`} />
                           {event.status}
@@ -364,6 +364,21 @@ export function EventsBoard({
                         >
                           {event.registration_open ? "Reg Open" : "Reg Closed"}
                         </span>
+                        {event.is_published === false && (
+                          <span className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300">
+                            Draft
+                          </span>
+                        )}
+                        {site === "athena" && event.show_on_iste && (
+                          <span className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300">
+                            On ISTE
+                          </span>
+                        )}
+                        {(event.display_order ?? 0) > 0 && (
+                          <span className="rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400">
+                            #{event.display_order}
+                          </span>
+                        )}
                       </div>
 
                       {canManage && (

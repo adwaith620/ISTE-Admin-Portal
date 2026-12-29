@@ -1,11 +1,14 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   addAthenaRegEvent,
   deleteAthenaRegEvent,
+  fetchAthenaEventRegs,
   fetchLiveMembershipData,
+  fetchLiveMembershipStudents,
+  getMembershipCount,
   updateAthenaRegCount,
   type AthenaEventRegRow,
   type LiveMembershipData,
@@ -32,11 +35,11 @@ export function RegistrationsBoard({
   const [isteView, setIsteView] = useState<"table" | "students">("table");
   const [studentSearch, setStudentSearch] = useState("");
 
-  // Poll membership backend frequently so counts and student list stay live
+  // Poll PII-free aggregate stats for Table Wise view.
   const {
     data: membership = initialMembership,
-    isFetching: refreshing,
-    refetch: refetchMembership,
+    isFetching: refreshingStats,
+    refetch: refetchStats,
   } = useQuery({
     queryKey: ["live-membership"],
     queryFn: () => fetchLiveMembershipData(),
@@ -45,42 +48,67 @@ export function RegistrationsBoard({
     refetchOnWindowFocus: true,
   });
 
+  // Fetch minimal student list ONLY on demand when Student Wise view is active.
+  const {
+    data: studentsData,
+    isFetching: refreshingStudents,
+    refetch: refetchStudents,
+  } = useQuery({
+    queryKey: ["live-membership-students"],
+    queryFn: () => fetchLiveMembershipStudents(),
+    enabled: activeTab === "iste" && isteView === "students",
+    refetchOnWindowFocus: false,
+  });
+
+  const refreshing = isteView === "students" ? refreshingStudents : refreshingStats;
+  const studentsList = useMemo(() => studentsData?.students ?? [], [studentsData]);
+
   // Athena event counts state
   const [athenaEvents, setAthenaEvents] = useState<AthenaEventRegRow[]>(initialAthenaEvents);
   const [newEventName, setNewEventName] = useState("");
   const [addingEvent, setAddingEvent] = useState(false);
   const [countDrafts, setCountDrafts] = useState<Record<string, string>>({});
   const [savingEventId, setSavingEventId] = useState<string | null>(null);
+  const [refreshingAthena, setRefreshingAthena] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const totals = useMemo(
     () =>
       membership.rows.reduce(
-        (acc, r) => ({
-          year1: acc.year1 + r.year1,
-          year2: acc.year2 + r.year2,
-          year3: acc.year3 + r.year3,
-          year4: acc.year4 + (r.year4 ?? 0),
-          count: acc.count + r.year1 + r.year2 + r.year3 + (r.year4 ?? 0),
-        }),
-        { year1: 0, year2: 0, year3: 0, year4: 0, count: 0 },
+        (acc, r) => {
+          const y5 = r.department === "Arch" ? (r.year5 ?? 0) : 0;
+          return {
+            year1: acc.year1 + r.year1,
+            year2: acc.year2 + r.year2,
+            year3: acc.year3 + r.year3,
+            year4: acc.year4 + (r.year4 ?? 0),
+            year5: acc.year5 + y5,
+            count: acc.count + r.year1 + r.year2 + r.year3 + (r.year4 ?? 0) + y5,
+          };
+        },
+        { year1: 0, year2: 0, year3: 0, year4: 0, year5: 0, count: 0 },
       ),
     [membership.rows],
   );
 
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
-    if (!q) return membership.students;
-    return membership.students.filter(
+    if (!q) return studentsList;
+    return studentsList.filter(
       (s) =>
         s.name.toLowerCase().includes(q) ||
         s.branch.toLowerCase().includes(q) ||
         s.year.toLowerCase().includes(q),
     );
-  }, [membership.students, studentSearch]);
+  }, [studentsList, studentSearch]);
 
   const athenaTotal = athenaEvents.reduce((sum, ev) => sum + ev.count, 0);
-  const displayError = error ?? membership.error ?? null;
+  const statsUnavailable = Boolean(membership.error);
+  const displayError =
+    error ??
+    (activeTab === "iste" && isteView === "students" ? studentsData?.error : undefined) ??
+    membership.error ??
+    null;
   const lastUpdatedTime = useMemo(() => {
     const d = new Date(membership.updatedAtIso);
     if (Number.isNaN(d.getTime())) return membership.reportDate;
@@ -104,13 +132,33 @@ export function RegistrationsBoard({
     }
   }
 
-  /** Saves an updated registration count for an Athena event. */
+  /** Refreshes Athena event counts from PostgreSQL. */
+  async function handleRefreshAthena() {
+    setError(null);
+    setRefreshingAthena(true);
+    try {
+      const fresh = await fetchAthenaEventRegs();
+      setAthenaEvents(fresh);
+      setCountDrafts({});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refresh Athena counts.");
+    } finally {
+      setRefreshingAthena(false);
+    }
+  }
+
+  /** Saves an updated registration count using optimistic concurrency control. */
   async function handleSaveAthenaCount(ev: AthenaEventRegRow) {
     setError(null);
+    const raw = (countDrafts[ev.id] ?? String(ev.count)).trim();
+    if (!/^\d+$/.test(raw)) {
+      setError("Registration count must be a non-negative whole number.");
+      return;
+    }
+    const nextCount = Number(raw);
     setSavingEventId(ev.id);
-    const nextCount = parseInt(countDrafts[ev.id] ?? String(ev.count), 10) || 0;
     try {
-      const updated = await updateAthenaRegCount(ev.id, nextCount);
+      const updated = await updateAthenaRegCount(ev.id, nextCount, ev.updatedAt);
       setAthenaEvents((prev) => prev.map((r) => (r.id === ev.id ? updated : r)));
       setCountDrafts((prev) => {
         const copy = { ...prev };
@@ -118,7 +166,17 @@ export function RegistrationsBoard({
         return copy;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update count.");
+      const msg = err instanceof Error ? err.message : "Failed to update count.";
+      setError(msg);
+      if (/conflict/i.test(msg)) {
+        // Reload fresh rows so the user can review the latest count before re-applying.
+        try {
+          const fresh = await fetchAthenaEventRegs();
+          setAthenaEvents(fresh);
+        } catch {
+          // Keep original conflict error visible.
+        }
+      }
     } finally {
       setSavingEventId(null);
     }
@@ -136,6 +194,10 @@ export function RegistrationsBoard({
     }
   }
 
+  const getCount = async () => {
+    await getMembershipCount()
+  }
+  useEffect(() => { getCount() }, [])
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 dark:bg-zinc-950">
       <PortalHeader profile={profile} />
@@ -157,22 +219,20 @@ export function RegistrationsBoard({
             <button
               type="button"
               onClick={() => setActiveTab("iste")}
-              className={`px-3.5 py-1.5 rounded text-xs font-medium transition-colors ${
-                activeTab === "iste"
-                  ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400"
-              }`}
+              className={`px-3.5 py-1.5 rounded text-xs font-medium transition-colors ${activeTab === "iste"
+                ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                : "text-zinc-600 dark:text-zinc-400"
+                }`}
             >
               ISTE
             </button>
             <button
               type="button"
               onClick={() => setActiveTab("athena")}
-              className={`px-3.5 py-1.5 rounded text-xs font-medium transition-colors ${
-                activeTab === "athena"
-                  ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400"
-              }`}
+              className={`px-3.5 py-1.5 rounded text-xs font-medium transition-colors ${activeTab === "athena"
+                ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                : "text-zinc-600 dark:text-zinc-400"
+                }`}
             >
               Athena
             </button>
@@ -194,11 +254,18 @@ export function RegistrationsBoard({
                   Total ISTE Memberships
                 </span>
                 <div className="flex items-baseline gap-3">
-                  <span className="text-4xl sm:text-5xl font-bold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-50">
-                    {membership.totalCount}
+                  <span
+                    className={`text-4xl sm:text-5xl font-bold tracking-tight tabular-nums ${statsUnavailable
+                      ? "text-zinc-400 dark:text-zinc-600"
+                      : "text-zinc-900 dark:text-zinc-50"
+                      }`}
+                  >
+                    {statsUnavailable ? "—" : membership.totalCount}
                   </span>
                   <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                    Updated {membership.reportDate} · {lastUpdatedTime}
+                    {statsUnavailable
+                      ? "Membership count unavailable"
+                      : `Updated ${membership.reportDate} · ${lastUpdatedTime}`}
                   </span>
                 </div>
               </div>
@@ -212,22 +279,20 @@ export function RegistrationsBoard({
                   <button
                     type="button"
                     onClick={() => setIsteView("table")}
-                    className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${
-                      isteView === "table"
-                        ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                        : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-                    }`}
+                    className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${isteView === "table"
+                      ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                      : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                      }`}
                   >
                     Table Wise
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsteView("students")}
-                    className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${
-                      isteView === "students"
-                        ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
-                        : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-                    }`}
+                    className={`px-3 py-1.5 rounded text-xs font-medium transition-colors ${isteView === "students"
+                      ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-xs"
+                      : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                      }`}
                   >
                     Student Wise
                   </button>
@@ -236,7 +301,7 @@ export function RegistrationsBoard({
                 <button
                   type="button"
                   disabled={refreshing}
-                  onClick={() => refetchMembership()}
+                  onClick={() => (isteView === "students" ? refetchStudents() : refetchStats())}
                   className="h-8 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-xs font-medium text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
                 >
                   <SwapIcon className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
@@ -246,81 +311,108 @@ export function RegistrationsBoard({
             </div>
 
             {isteView === "table" ? (
-              <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-                <div className="px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 flex items-center justify-center">
-                  <span className="text-xs font-semibold tracking-wide tabular-nums text-zinc-900 dark:text-zinc-100">
-                    {membership.reportDate}
-                  </span>
+              statsUnavailable ? (
+                <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg py-12 px-6 text-center flex flex-col items-center gap-2">
+                  <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                    Membership statistics are unavailable
+                  </p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-md">
+                    {membership.error} Fix the backend connection and click Refresh — placeholder zeros are hidden so outages are not mistaken for zero memberships.
+                  </p>
                 </div>
+              ) : (
+                <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+                  <div className="px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 flex items-center justify-center">
+                    <span className="text-xs font-semibold tracking-wide tabular-nums text-zinc-900 dark:text-zinc-100">
+                      {membership.reportDate}
+                    </span>
+                  </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-800/60">
-                        <th scope="col" className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
-                          Department
-                        </th>
-                        <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-                          1st year
-                        </th>
-                        <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-                          2nd year
-                        </th>
-                        <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-                          3rd year
-                        </th>
-                        <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
-                          4th year
-                        </th>
-                        <th scope="col" className="px-5 py-2.5 text-right text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                          count
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                      {membership.rows.map((row) => {
-                        const rowTotal = row.year1 + row.year2 + row.year3 + (row.year4 ?? 0);
-                        return (
-                          <tr
-                            key={row.department}
-                            className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
-                          >
-                            <td className="px-5 py-2.5 text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                              {row.department}
-                            </td>
-                            {(["year1", "year2", "year3", "year4"] as const).map((field) => {
-                              const val = row[field] ?? 0;
-                              return (
-                                <td key={field} className="px-4 py-2.5 text-right text-sm tabular-nums text-zinc-600 dark:text-zinc-300">
-                                  {val > 0 ? val : <span className="text-zinc-300 dark:text-zinc-700">—</span>}
-                                </td>
-                              );
-                            })}
-                            <td className="px-5 py-2.5 text-right text-sm font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
-                              {rowTotal > 0 ? rowTotal : <span className="text-zinc-300 dark:text-zinc-700">—</span>}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t-2 border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950/60 font-semibold text-sm text-zinc-900 dark:text-zinc-100 tabular-nums">
-                        <td className="px-5 py-3">Total count</td>
-                        <td className="px-4 py-3 text-right">{totals.year1}</td>
-                        <td className="px-4 py-3 text-right">{totals.year2}</td>
-                        <td className="px-4 py-3 text-right">{totals.year3}</td>
-                        <td className="px-4 py-3 text-right">{totals.year4}</td>
-                        <td className="px-5 py-3 text-right">{totals.count}</td>
-                      </tr>
-                    </tfoot>
-                  </table>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-800/60">
+                          <th scope="col" className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300">
+                            Department
+                          </th>
+                          <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                            1st year
+                          </th>
+                          <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                            2nd year
+                          </th>
+                          <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                            3rd year
+                          </th>
+                          <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+                            4th year
+                          </th>
+                          <th scope="col" className="px-4 py-2.5 text-right text-xs font-semibold text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+                            5th year
+                          </th>
+                          <th scope="col" className="px-5 py-2.5 text-right text-xs font-semibold text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
+                            count
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                        {membership.rows.map((row) => {
+                          const isArch = row.department === "Arch";
+                          const y5 = isArch ? (row.year5 ?? 0) : 0;
+                          const rowTotal = row.year1 + row.year2 + row.year3 + (row.year4 ?? 0) + y5;
+                          return (
+                            <tr
+                              key={row.department}
+                              className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
+                            >
+                              <td className="px-5 py-2.5 text-sm font-medium text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
+                                {row.department}
+                              </td>
+                              {(["year1", "year2", "year3", "year4", "year5"] as const).map((field) => {
+                                const na = field === "year5" && !isArch;
+                                const val = row[field] ?? 0;
+                                return (
+                                  <td
+                                    key={field}
+                                    title={na ? "Architecture only" : undefined}
+                                    className="px-4 py-2.5 text-right text-sm tabular-nums text-zinc-600 dark:text-zinc-300"
+                                  >
+                                    {!na && val > 0 ? val : <span className="text-zinc-300 dark:text-zinc-700">—</span>}
+                                  </td>
+                                );
+                              })}
+                              <td className="px-5 py-2.5 text-right text-sm font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
+                                {rowTotal > 0 ? rowTotal : <span className="text-zinc-300 dark:text-zinc-700">—</span>}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t-2 border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950/60 font-semibold text-sm text-zinc-900 dark:text-zinc-100 tabular-nums">
+                          <td className="px-5 py-3">Total count</td>
+                          <td className="px-4 py-3 text-right">{totals.year1}</td>
+                          <td className="px-4 py-3 text-right">{totals.year2}</td>
+                          <td className="px-4 py-3 text-right">{totals.year3}</td>
+                          <td className="px-4 py-3 text-right">{totals.year4}</td>
+                          <td className="px-4 py-3 text-right">{totals.year5}</td>
+                          <td className="px-5 py-3 text-right">{totals.count}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                  {membership.unbucketedCount > 0 && (
+                    <p className="px-5 py-2.5 border-t border-zinc-200 dark:border-zinc-800 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300">
+                      {membership.unbucketedCount} record{membership.unbucketedCount > 1 ? "s have" : " has"} an unrecognized or missing year (excluded from department totals; visible in Student Wise view).
+                    </p>
+                  )}
                 </div>
-              </div>
+              )
             ) : (
               <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden flex flex-col">
                 <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-50 dark:bg-zinc-950/60">
                   <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
-                    Showing {filteredStudents.length} of {membership.students.length} students
+                    Showing {filteredStudents.length} of {studentsList.length} students
                   </span>
 
                   <div className="relative w-full sm:w-64">
@@ -336,7 +428,11 @@ export function RegistrationsBoard({
                   </div>
                 </div>
 
-                {filteredStudents.length === 0 ? (
+                {refreshingStudents && studentsList.length === 0 ? (
+                  <div className="py-12 px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
+                    Loading student list...
+                  </div>
+                ) : filteredStudents.length === 0 ? (
                   <div className="py-12 px-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
                     No matching student registrations found.
                   </div>
@@ -388,6 +484,17 @@ export function RegistrationsBoard({
           </section>
         ) : (
           <section className="flex flex-col gap-4">
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                disabled={refreshingAthena}
+                onClick={handleRefreshAthena}
+                className="h-8 px-3 rounded-md border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-xs font-medium text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+              >
+                <SwapIcon className={`w-3.5 h-3.5 ${refreshingAthena ? "animate-spin" : ""}`} />
+                <span>{refreshingAthena ? "Refreshing..." : "Refresh counts"}</span>
+              </button>
+            </div>
             {canIssueAthenaEvents && (
               <form
                 onSubmit={handleAddAthenaEvent}

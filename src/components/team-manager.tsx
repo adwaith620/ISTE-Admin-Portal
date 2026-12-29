@@ -53,7 +53,7 @@ export function TeamManager({
       setMembers((prev) => [...prev, created]);
       setUsername("");
       setEmail("");
-      setPassword(generatePassword());
+      setPassword("");
       setRole(R.pr);
       setMobileAddOpen(false);
     } catch (err) {

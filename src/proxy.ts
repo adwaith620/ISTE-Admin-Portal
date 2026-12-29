@@ -1,5 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { getDefaultHomePath } from "@/lib/roles";
+import { roleSchema } from "@/lib/schemas";
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -45,8 +47,14 @@ export async function proxy(request: NextRequest) {
   }
 
   if (user && pathname === "/login") {
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", user.id)
+      .maybeSingle();
+    const parsedRole = roleSchema.safeParse(profile?.role);
     const homeUrl = request.nextUrl.clone();
-    homeUrl.pathname = "/";
+    homeUrl.pathname = parsedRole.success ? getDefaultHomePath(parsedRole.data) : "/";
     return NextResponse.redirect(homeUrl);
   }
 

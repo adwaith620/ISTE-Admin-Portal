@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   createDeadline,
   deleteDeadline,
@@ -88,10 +88,13 @@ export function DeadlinesManager({
   const [checklistInputs, setChecklistInputs] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
-  // Member status drafts
+  // Member status drafts & checklist concurrency guards
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const checklistSeqRef = useRef<Record<string, number>>({});
+  const checklistConfirmedRef = useRef<Record<string, boolean>>({});
+  const checklistInFlightRef = useRef<Set<string>>(new Set());
 
   const filtered = useMemo(() => {
     if (teamFilter === "all") return deadlines;
@@ -148,7 +151,20 @@ export function DeadlinesManager({
 
   async function handleToggleCheck(deadlineId: string, itemId: string, done: boolean) {
     setError(null);
-    // Optimistic update
+    const key = `${deadlineId}:${itemId}`;
+    const seq = (checklistSeqRef.current[key] ?? 0) + 1;
+    checklistSeqRef.current[key] = seq;
+    checklistInFlightRef.current.add(key);
+
+    const currentDeadline = deadlines.find((d) => d.id === deadlineId);
+    const currentItem = currentDeadline?.checklist.find((c) => c.id === itemId);
+    const confirmedFallback = currentItem?.done ?? !done;
+    if (!(key in checklistConfirmedRef.current)) {
+      checklistConfirmedRef.current[key] = confirmedFallback;
+    }
+    const prevConfirmed = checklistConfirmedRef.current[key];
+
+    // Optimistic update for this item only
     setDeadlines((prev) =>
       prev.map((d) =>
         d.id === deadlineId
@@ -161,9 +177,49 @@ export function DeadlinesManager({
     );
     try {
       const updated = await toggleDeadlineChecklistItem(deadlineId, itemId, done);
-      setDeadlines((prev) => prev.map((d) => (d.id === deadlineId ? updated : d)));
+      if (checklistSeqRef.current[key] !== seq) return;
+      checklistConfirmedRef.current[key] = done;
+      checklistInFlightRef.current.delete(key);
+      setDeadlines((prev) =>
+        prev.map((d) => {
+          if (d.id !== deadlineId) return d;
+          const serverMap = new Map(updated.checklist.map((c) => [c.id, c]));
+          return {
+            ...updated,
+            checklist: d.checklist.map((localItem) => {
+              const itemKey = `${deadlineId}:${localItem.id}`;
+              if (localItem.id === itemId) {
+                return serverMap.get(localItem.id) ?? { ...localItem, done };
+              }
+              // Keep optimistic state for sibling items with an in-flight request
+              if (checklistInFlightRef.current.has(itemKey)) {
+                return localItem;
+              }
+              return serverMap.get(localItem.id) ?? localItem;
+            }),
+          };
+        }),
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update checkbox.");
+      if (checklistSeqRef.current[key] !== seq) return;
+      checklistInFlightRef.current.delete(key);
+      setDeadlines((prev) =>
+        prev.map((d) =>
+          d.id === deadlineId
+            ? {
+                ...d,
+                checklist: d.checklist.map((c) =>
+                  c.id === itemId ? { ...c, done: prevConfirmed } : c,
+                ),
+              }
+            : d,
+        ),
+      );
+      setError(
+        err instanceof Error
+          ? `${err.message} Checkbox reverted.`
+          : "Failed to update checkbox. Reverted.",
+      );
     }
   }
 

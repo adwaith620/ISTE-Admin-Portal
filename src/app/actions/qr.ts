@@ -10,11 +10,19 @@ import {
   STORAGE_PATHS,
   type QrAmount,
 } from "@/lib/constants";
-import { listRecords, removeStorageObjects } from "@/lib/crud";
+import {
+  cleanupUnreferencedStoragePaths,
+  isMissingTableError,
+  listRecords,
+  removeStorageObjects,
+} from "@/lib/crud";
+import { verifyPublicImageAccessible } from "@/lib/image";
 import { mutatePrivateJson } from "@/lib/portal-storage";
 import { triggerSiteRevalidation } from "@/lib/revalidate";
 import type { MembershipQrRow } from "@/lib/schemas";
 import { createClient } from "@/lib/supabase/server";
+
+const QR_IMAGE_PATH_REGEX = /^qr\/(700|600|500|400|300)-[a-f0-9-]+\.jpg$/i;
 
 const qrUpdateSchema = z
   .array(
@@ -27,18 +35,11 @@ const qrUpdateSchema = z
         z.literal(300),
       ]),
       imageUrl: z.string().url(),
-      imagePath: z
-        .string()
-        .regex(/^qr\/(700|600|500|400|300)-[a-f0-9-]+\.jpg$/i, "Invalid QR image path"),
-      oldImagePath: z.string().nullable().optional(),
+      imagePath: z.string().regex(QR_IMAGE_PATH_REGEX, "Invalid QR image path"),
     }),
   )
   .min(1)
   .max(5);
-
-function isMissingTableError(message: string): boolean {
-  return /Could not find the table|relation .* does not exist/i.test(message);
-}
 
 /** Builds default empty QR rows for all configured membership tiers. */
 function defaultQrs(): MembershipQrRow[] {
@@ -87,7 +88,6 @@ export async function pushMembershipQrChanges(
     amount: QrAmount;
     imageUrl: string;
     imagePath: string;
-    oldImagePath?: string | null;
   }[],
 ): Promise<MembershipQrRow[]> {
   const profile = await requireRole(ROLE_GROUPS.TECH, { redirectOnFail: false });
@@ -96,9 +96,15 @@ export async function pushMembershipQrChanges(
   const expectedPrefix = `${supabaseBase}/storage/v1/object/public/${STORAGE_BUCKETS.publicMedia}/`;
 
   for (const u of parsedUpdates) {
-    if (!supabaseBase || !u.imageUrl.startsWith(`${expectedPrefix}${u.imagePath}`)) {
+    if (
+      !supabaseBase ||
+      u.imageUrl.startsWith("blob:") ||
+      u.imageUrl.startsWith("data:") ||
+      !u.imageUrl.startsWith(`${expectedPrefix}${u.imagePath}`)
+    ) {
       throw new Error("Invalid QR image URL.");
     }
+    await verifyPublicImageAccessible(u.imageUrl, "image/");
   }
 
   const supabase = await createClient();
@@ -169,7 +175,31 @@ export async function pushMembershipQrChanges(
     pathsToDelete.push(...oldPathsFromFallback);
   }
 
-  await removeStorageObjects(pathsToDelete, STORAGE_BUCKETS.publicMedia, supabase);
+  const newPaths = new Set(parsedUpdates.map((u) => u.imagePath));
+  const safeToDelete = pathsToDelete.filter((p) => !newPaths.has(p));
+  await removeStorageObjects(safeToDelete, STORAGE_BUCKETS.publicMedia, supabase);
   await Promise.all([triggerSiteRevalidation("iste"), triggerSiteRevalidation("athena")]);
   return fetchMembershipQrs();
+}
+
+/** Removes newly uploaded QR files only if no committed QR row references them. */
+export async function cleanupUnreferencedQrUploads(
+  paths: string[],
+): Promise<{ removed: string[]; retained: string[] }> {
+  await requireRole(ROLE_GROUPS.TECH, { redirectOnFail: false });
+  const validPaths = z
+    .array(z.string().regex(QR_IMAGE_PATH_REGEX, "Invalid QR image path"))
+    .max(5)
+    .parse(paths);
+
+  return cleanupUnreferencedStoragePaths({
+    table: DB_TABLES.qrs,
+    column: "image_path",
+    candidatePaths: validPaths,
+    bucket: STORAGE_BUCKETS.publicMedia,
+    fallback: {
+      storagePath: STORAGE_PATHS.qrs,
+      defaultData: defaultQrs() as unknown as Array<Record<string, unknown>>,
+    },
+  });
 }

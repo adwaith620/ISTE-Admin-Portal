@@ -2,14 +2,14 @@
 
 import { requireRole } from "@/lib/auth";
 import {
-  BRANCH_ALIASES,
+  DB_TABLES,
   MEMBERSHIP_API_BASE,
   MEMBERSHIP_ENDPOINTS,
   ROLE_GROUPS,
   STANDARD_DEPARTMENTS,
-  STORAGE_PATHS,
 } from "@/lib/constants";
-import { mutatePrivateJson, readPrivateJson } from "@/lib/portal-storage";
+import { isMissingTableError } from "@/lib/crud";
+import { createClient } from "@/lib/supabase/server";
 
 export interface RegistrationDeptRow {
   department: string;
@@ -17,6 +17,7 @@ export interface RegistrationDeptRow {
   year2: number;
   year3: number;
   year4: number;
+  year5: number;
 }
 
 export interface RawStudentMembership {
@@ -32,7 +33,13 @@ export interface LiveMembershipData {
   reportDate: string;
   updatedAtIso: string;
   rows: RegistrationDeptRow[];
+  unbucketedCount: number;
+  error?: string;
+}
+
+export interface LiveMembershipStudentsData {
   students: RawStudentMembership[];
+  updatedAtIso: string;
   error?: string;
 }
 
@@ -44,23 +51,45 @@ export interface AthenaEventRegRow {
   updatedAt?: string;
 }
 
-/** Normalizes raw branch strings from the membership backend into standard department labels. */
-function normalizeBranch(raw: unknown): string {
-  const s = String(raw ?? "").trim();
-  const key = s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  if (!key) return "Other";
-  return BRANCH_ALIASES[key] ?? s;
+/** Parses an arbitrary timestamp safely, returning null for missing or invalid dates. */
+function parseTimestamp(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  const str = String(raw).trim();
+  if (!str) return null;
+  const ms = Date.parse(str);
+  return Number.isFinite(ms) ? ms : null;
 }
 
-/** Maps raw year labels (e.g. "1st Year", "S3") to a table column key. */
-function normalizeYearKey(raw: unknown): "year1" | "year2" | "year3" | "year4" | null {
-  const s = String(raw ?? "").trim().toLowerCase();
-  if (!s) return null;
-  if (/^(1|1st|first|s1|s2)\b/.test(s) || s.includes("1st") || s.includes("first")) return "year1";
-  if (/^(2|2nd|second|s3|s4)\b/.test(s) || s.includes("2nd") || s.includes("second")) return "year2";
-  if (/^(3|3rd|third|s5|s6)\b/.test(s) || s.includes("3rd") || s.includes("third")) return "year3";
-  if (/^(4|4th|fourth|s7|s8)\b/.test(s) || s.includes("4th") || s.includes("fourth")) return "year4";
-  return null;
+/** Resolves server-side API key header; fails closed when unconfigured. */
+function getMembershipAuthHeaders(): Record<string, string> {
+  const apiKey = process.env.MEMBERSHIP_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error(
+      "MEMBERSHIP_API_KEY is not configured in server environment variables. Add the shared secret matching membership25-backend ADMIN_API_KEY.",
+    );
+  }
+  return { "X-API-Key": apiKey };
+}
+
+/** Resolves MEMBERSHIP_API_URL when configured, validating protocol and falling back to default. */
+function resolveMembershipApiBase(): string {
+  const raw = process.env.MEMBERSHIP_API_URL?.trim();
+  const candidate = raw && raw.length > 0 ? raw : MEMBERSHIP_API_BASE;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error("Invalid MEMBERSHIP_API_URL configuration.");
+  }
+  const isLocalHttp =
+    parsed.protocol === "http:" &&
+    process.env.NODE_ENV !== "production" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+  if (parsed.protocol !== "https:" && !isLocalHttp) {
+    throw new Error("MEMBERSHIP_API_URL must use HTTPS.");
+  }
+  return parsed.toString().replace(/\/+$/, "");
 }
 
 /** Formats a Date or ISO timestamp into DD/MM/YYYY. */
@@ -73,21 +102,6 @@ function formatDDMMYYYY(input: Date | string): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
-/** Parses plain-text or JSON responses from /api/getcount into a non-negative integer. */
-function parseCountResponse(rawText: string, fallbackCount: number): number {
-  const trimmed = rawText.trim();
-  const direct = Number(trimmed);
-  if (Number.isFinite(direct) && direct >= 0) return Math.floor(direct);
-  try {
-    const parsed = JSON.parse(trimmed) as { count?: unknown; total?: unknown };
-    const candidate = Number(parsed?.count ?? parsed?.total);
-    if (Number.isFinite(candidate) && candidate >= 0) return Math.floor(candidate);
-  } catch {
-    // Fallback to members array length when count endpoint returns non-JSON text.
-  }
-  return fallbackCount;
-}
-
 /** Creates an empty department summary table with zeroed year counts. */
 function buildEmptyRows(): RegistrationDeptRow[] {
   return STANDARD_DEPARTMENTS.map((department) => ({
@@ -96,35 +110,127 @@ function buildEmptyRows(): RegistrationDeptRow[] {
     year2: 0,
     year3: 0,
     year4: 0,
+    year5: 0,
   }));
 }
 
-/** Fetches live membership total count, table summary, and minimal student list from the backend. */
+interface BackendStatsPayload {
+  total?: unknown;
+  updatedAt?: unknown;
+  unbucketedCount?: unknown;
+  byDepartmentAndYear?: Array<{
+    department?: unknown;
+    year1?: unknown;
+    year2?: unknown;
+    year3?: unknown;
+    year4?: unknown;
+    year5?: unknown;
+  }>;
+}
+
+/** Fetches PII-free aggregate membership statistics from authenticated /api/getstats. */
 export async function fetchLiveMembershipData(): Promise<LiveMembershipData> {
   await requireRole(ROLE_GROUPS.REG, { redirectOnFail: false });
-
-  const baseUrl = MEMBERSHIP_API_BASE.replace(/\/+$/, "");
   const now = new Date();
 
   try {
-    const [countRes, membersRes] = await Promise.all([
-      fetch(`${baseUrl}${MEMBERSHIP_ENDPOINTS.count}`, {
-        method: "GET",
-        cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
-      }),
-      fetch(`${baseUrl}${MEMBERSHIP_ENDPOINTS.members}`, {
-        method: "GET",
-        cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
-      }),
-    ]);
+    const baseUrl = resolveMembershipApiBase();
+    const authHeaders = getMembershipAuthHeaders();
+    const res = await fetch(`${baseUrl}${MEMBERSHIP_ENDPOINTS.stats}`, {
+      method: "GET",
+      headers: authHeaders,
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
 
-    if (!membersRes.ok) {
-      throw new Error(`Membership API returned HTTP ${membersRes.status}.`);
+    if (res.status === 401) {
+      throw new Error("Membership API rejected MEMBERSHIP_API_KEY (HTTP 401).");
+    }
+    if (res.status === 503) {
+      throw new Error("Membership API is unavailable or misconfigured (HTTP 503). Check ADMIN_API_KEY and Upstash Redis.");
+    }
+    if (!res.ok) {
+      throw new Error(`Membership stats API returned HTTP ${res.status}.`);
     }
 
-    const rawMembers = (await membersRes.json()) as Array<{
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!contentType.includes("application/json")) {
+      throw new Error(
+        "Membership stats API returned a non-JSON response. Verify MEMBERSHIP_API_URL points to the updated backend with /api/getstats.",
+      );
+    }
+
+    const payload = (await res.json()) as BackendStatsPayload;
+    if (!payload || !Array.isArray(payload.byDepartmentAndYear)) {
+      throw new Error(
+        "Unexpected response format from membership stats API. Verify MEMBERSHIP_API_URL points to the updated backend (not the legacy deployment without /api/getstats).",
+      );
+    }
+
+    const rows: RegistrationDeptRow[] = payload.byDepartmentAndYear.map((r) => ({
+      department: String(r.department ?? "Other"),
+      year1: Math.max(0, Math.floor(Number(r.year1) || 0)),
+      year2: Math.max(0, Math.floor(Number(r.year2) || 0)),
+      year3: Math.max(0, Math.floor(Number(r.year3) || 0)),
+      year4: Math.max(0, Math.floor(Number(r.year4) || 0)),
+      year5: Math.max(0, Math.floor(Number(r.year5) || 0)),
+    }));
+
+    const totalCount = Math.max(0, Math.floor(Number(payload.total) || 0));
+    const unbucketedCount = Math.max(0, Math.floor(Number(payload.unbucketedCount) || 0));
+    const updatedAtIso =
+      typeof payload.updatedAt === "string" && parseTimestamp(payload.updatedAt) !== null
+        ? payload.updatedAt
+        : now.toISOString();
+
+    return {
+      totalCount,
+      reportDate: formatDDMMYYYY(updatedAtIso),
+      updatedAtIso,
+      rows: rows.length > 0 ? rows : buildEmptyRows(),
+      unbucketedCount,
+    };
+  } catch (err) {
+    return {
+      totalCount: 0,
+      reportDate: formatDDMMYYYY(now),
+      updatedAtIso: now.toISOString(),
+      rows: buildEmptyRows(),
+      unbucketedCount: 0,
+      error: err instanceof Error ? err.message : "Failed to fetch membership statistics.",
+    };
+  }
+}
+
+/**
+ * Fetches minimal student list (_id, name, branch, year, createdAt) on demand
+ * from authenticated /api/getmembers when the user opens the Student Wise view.
+ */
+export async function fetchLiveMembershipStudents(): Promise<LiveMembershipStudentsData> {
+  await requireRole(ROLE_GROUPS.REG, { redirectOnFail: false });
+  const now = new Date();
+
+  try {
+    const baseUrl = resolveMembershipApiBase();
+    const authHeaders = getMembershipAuthHeaders();
+    const res = await fetch(`${baseUrl}${MEMBERSHIP_ENDPOINTS.members}`, {
+      method: "GET",
+      headers: authHeaders,
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (res.status === 401) {
+      throw new Error("Membership API rejected MEMBERSHIP_API_KEY (HTTP 401).");
+    }
+    if (res.status === 503) {
+      throw new Error("Membership API is unavailable or misconfigured (HTTP 503). Check ADMIN_API_KEY and Upstash Redis.");
+    }
+    if (!res.ok) {
+      throw new Error(`Membership API returned HTTP ${res.status}.`);
+    }
+
+    const rawMembers = (await res.json()) as Array<{
       _id?: unknown;
       name?: unknown;
       branch?: unknown;
@@ -136,126 +242,167 @@ export async function fetchLiveMembershipData(): Promise<LiveMembershipData> {
       throw new Error("Unexpected response format from membership backend.");
     }
 
-    const countText = countRes.ok ? await countRes.text() : "";
-    const totalCount = parseCountResponse(countText, rawMembers.length);
-
-    const rowMap = new Map<string, RegistrationDeptRow>(
-      buildEmptyRows().map((row) => [row.department, row]),
-    );
-
-    // Strip all personal/payment fields; retain only name, branch, year, and date taken.
     const students: RawStudentMembership[] = rawMembers
       .map((m, idx) => {
-        const dept = normalizeBranch(m.branch);
-        const yr = normalizeYearKey(m.year);
-        if (!rowMap.has(dept)) {
-          rowMap.set(dept, { department: dept, year1: 0, year2: 0, year3: 0, year4: 0 });
-        }
-        if (yr) {
-          rowMap.get(dept)![yr] += 1;
-        }
-
-        const student: RawStudentMembership = {
-          id: String(m._id ?? idx),
-          name: String(m.name ?? "Unknown").trim(),
-          branch: String(m.branch ?? "—").trim(),
-          year: String(m.year ?? "—").trim(),
-          dateTaken: m.createdAt ? formatDDMMYYYY(String(m.createdAt)) : "—",
-        };
+        const sortTime = parseTimestamp(m.createdAt);
         return {
-          sortTime: m.createdAt ? new Date(String(m.createdAt)).getTime() : 0,
-          student,
+          idx,
+          sortTime,
+          student: {
+            id: String(m._id ?? idx),
+            name: String(m.name ?? "Unknown").trim(),
+            branch: String(m.branch ?? "—").trim(),
+            year: String(m.year ?? "—").trim(),
+            dateTaken: sortTime !== null ? formatDDMMYYYY(new Date(sortTime)) : "—",
+          } satisfies RawStudentMembership,
         };
       })
-      .sort((a, b) => b.sortTime - a.sortTime)
+      .sort((a, b) => {
+        if (a.sortTime !== null && b.sortTime !== null) {
+          return b.sortTime - a.sortTime || a.idx - b.idx;
+        }
+        if (a.sortTime !== null) return -1;
+        if (b.sortTime !== null) return 1;
+        return a.idx - b.idx;
+      })
       .map((entry) => entry.student);
 
-    return {
-      totalCount,
-      reportDate: formatDDMMYYYY(now),
-      updatedAtIso: now.toISOString(),
-      rows: Array.from(rowMap.values()),
-      students,
-    };
+    return { students, updatedAtIso: now.toISOString() };
   } catch (err) {
     return {
-      totalCount: 0,
-      reportDate: formatDDMMYYYY(now),
-      updatedAtIso: now.toISOString(),
-      rows: buildEmptyRows(),
       students: [],
-      error: err instanceof Error ? err.message : "Failed to fetch live membership data.",
+      updatedAtIso: now.toISOString(),
+      error: err instanceof Error ? err.message : "Failed to fetch student list.",
     };
   }
 }
 
-/** Lists Athena event registration counts from private storage. */
-export async function fetchAthenaEventRegs(): Promise<AthenaEventRegRow[]> {
-  await requireRole(ROLE_GROUPS.REG, { redirectOnFail: false });
-  const parsed = await readPrivateJson<AthenaEventRegRow[]>(STORAGE_PATHS.athenaRegs, []);
-  return Array.isArray(parsed) ? parsed : [];
+interface AthenaRegDbRow {
+  id: string;
+  event_name: string;
+  count: number;
+  updated_by: string | null;
+  updated_by_name: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
-/** Adds a new Athena event entry for tracking registrations. */
+function mapAthenaRegRow(row: AthenaRegDbRow): AthenaEventRegRow {
+  return {
+    id: row.id,
+    eventName: row.event_name,
+    count: Math.max(0, Math.floor(Number(row.count) || 0)),
+    updatedBy: row.updated_by_name ?? undefined,
+    updatedAt: row.updated_at,
+  };
+}
+
+function assertAthenaRegsError(message: string): never {
+  if (isMissingTableError(message)) {
+    throw new Error(
+      "Athena registrations table (ISTE-005) is not migrated yet. Apply supabase/migrations/202612290002_athena_registrations_table.sql first.",
+    );
+  }
+  throw new Error(message);
+}
+
+/** Lists Athena event registration counts from PostgreSQL (single source of truth). */
+export async function fetchAthenaEventRegs(): Promise<AthenaEventRegRow[]> {
+  await requireRole(ROLE_GROUPS.REG, { redirectOnFail: false });
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from(DB_TABLES.athenaRegs)
+    .select("id,event_name,count,updated_by,updated_by_name,created_at,updated_at")
+    .order("created_at", { ascending: true });
+
+  if (error) assertAthenaRegsError(error.message);
+  return ((data ?? []) as AthenaRegDbRow[]).map(mapAthenaRegRow);
+}
+
+/** Adds a new Athena event entry to PostgreSQL (duplicate names rejected by unique index). */
 export async function addAthenaRegEvent(eventName: string): Promise<AthenaEventRegRow> {
   const profile = await requireRole(ROLE_GROUPS.REG_ADMIN, { redirectOnFail: false });
   const cleanName = eventName.trim();
   if (!cleanName) throw new Error("Event name is required.");
 
-  const row: AthenaEventRegRow = {
-    id: crypto.randomUUID(),
-    eventName: cleanName,
-    count: 0,
-    updatedBy: profile.username,
-    updatedAt: new Date().toISOString(),
-  };
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from(DB_TABLES.athenaRegs)
+    .insert({
+      event_name: cleanName,
+      count: 0,
+      updated_by: profile.id,
+      updated_by_name: profile.username,
+    })
+    .select("id,event_name,count,updated_by,updated_by_name,created_at,updated_at")
+    .single();
 
-  return mutatePrivateJson<AthenaEventRegRow[], AthenaEventRegRow>(
-    STORAGE_PATHS.athenaRegs,
-    [],
-    (current) => ({
-      next: [...(Array.isArray(current) ? current : []), row],
-      result: row,
-    }),
-  );
+  if (error) {
+    if (error.code === "23505" || /duplicate key|unique constraint/i.test(error.message)) {
+      throw new Error(`An Athena event named "${cleanName}" already exists.`);
+    }
+    assertAthenaRegsError(error.message);
+  }
+  return mapAthenaRegRow(data as AthenaRegDbRow);
 }
 
-/** Updates the registration count for a specific Athena event. */
+/**
+ * Updates the registration count atomically with optimistic concurrency control.
+ * When expectedUpdatedAt is supplied, conflicting simultaneous edits fail safely
+ * instead of silently overwriting another team member's update.
+ */
 export async function updateAthenaRegCount(
   id: string,
   count: number,
+  expectedUpdatedAt?: string,
 ): Promise<AthenaEventRegRow> {
   const profile = await requireRole(ROLE_GROUPS.REG, { redirectOnFail: false });
-  const safeCount = Math.max(0, Math.floor(Number(count) || 0));
+  const parsed = Number(count);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error("Registration count must be a non-negative whole number.");
+  }
 
-  return mutatePrivateJson<AthenaEventRegRow[], AthenaEventRegRow>(
-    STORAGE_PATHS.athenaRegs,
-    [],
-    (current) => {
-      const list = Array.isArray(current) ? [...current] : [];
-      const idx = list.findIndex((r) => r.id === id);
-      if (idx === -1) throw new Error("Event not found.");
-      const updated: AthenaEventRegRow = {
-        ...list[idx],
-        count: safeCount,
-        updatedBy: profile.username,
-        updatedAt: new Date().toISOString(),
-      };
-      list[idx] = updated;
-      return { next: list, result: updated };
-    },
-  );
+  const supabase = await createClient();
+  let query = supabase
+    .from(DB_TABLES.athenaRegs)
+    .update({
+      count: parsed,
+      updated_by: profile.id,
+      updated_by_name: profile.username,
+    })
+    .eq("id", id);
+
+  if (expectedUpdatedAt) {
+    query = query.eq("updated_at", expectedUpdatedAt);
+  }
+
+  const { data, error } = await query
+    .select("id,event_name,count,updated_by,updated_by_name,created_at,updated_at")
+    .maybeSingle();
+
+  if (error) assertAthenaRegsError(error.message);
+  if (!data) {
+    throw new Error(
+      "Conflict: this event was updated or removed by another team member. Refresh to get the latest count before retrying.",
+    );
+  }
+  return mapAthenaRegRow(data as AthenaRegDbRow);
 }
 
-/** Deletes an Athena event registration tracker entry. */
+/** Deletes an Athena event registration tracker entry from PostgreSQL. */
 export async function deleteAthenaRegEvent(id: string): Promise<void> {
   await requireRole(ROLE_GROUPS.REG_ADMIN, { redirectOnFail: false });
-  await mutatePrivateJson<AthenaEventRegRow[], void>(
-    STORAGE_PATHS.athenaRegs,
-    [],
-    (current) => ({
-      next: (Array.isArray(current) ? current : []).filter((r) => r.id !== id),
-      result: undefined,
-    }),
-  );
+  const supabase = await createClient();
+  const { error } = await supabase.from(DB_TABLES.athenaRegs).delete().eq("id", id);
+  if (error) assertAthenaRegsError(error.message);
+}
+
+export const getMembershipCount = async () => {
+
+  try {
+    const response = await fetch(`${process.env.MEMBERSHIP_API_URL}/api/getcount`)
+    console.log(await response.json())
+
+  } catch (error) { console.log(error) }
+
 }

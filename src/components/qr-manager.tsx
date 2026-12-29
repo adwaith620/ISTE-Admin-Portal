@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { pushMembershipQrChanges } from "@/app/actions/qr";
+import { cleanupUnreferencedQrUploads, pushMembershipQrChanges } from "@/app/actions/qr";
 import { QrCodeIcon, UploadIcon } from "@/components/icons";
 import { PortalHeader } from "@/components/portal-header";
 import { STORAGE_BUCKETS } from "@/lib/constants";
+import { verifyPublicImageAccessible } from "@/lib/image";
 import type { MembershipQrRow, ProfileRow, QrAmount } from "@/lib/schemas";
 import { createClient } from "@/lib/supabase/client";
 
@@ -62,6 +63,7 @@ export function QrManager({
     setError(null);
     setSuccess(null);
     setPushing(true);
+    const uploadedPaths: string[] = [];
 
     try {
       const supabase = createClient();
@@ -69,7 +71,6 @@ export function QrManager({
         amount: QrAmount;
         imageUrl: string;
         imagePath: string;
-        oldImagePath?: string | null;
       }[] = [];
 
       for (const [amountKey, item] of pendingEntries) {
@@ -81,15 +82,20 @@ export function QrManager({
           .upload(newPath, item.file, { contentType: "image/jpeg", upsert: false });
 
         if (uploadError) throw new Error(uploadError.message);
+        uploadedPaths.push(newPath);
 
         const { data: urlData } = supabase.storage.from(STORAGE_BUCKETS.publicMedia).getPublicUrl(newPath);
-        const currentActive = qrs.find((q) => q.amount === amount);
+        try {
+          await verifyPublicImageAccessible(urlData.publicUrl, "image/jpeg");
+        } catch (verifyErr) {
+          await supabase.storage.from(STORAGE_BUCKETS.publicMedia).remove([newPath]);
+          throw verifyErr;
+        }
 
         uploaded.push({
           amount,
           imageUrl: urlData.publicUrl,
           imagePath: newPath,
-          oldImagePath: currentActive?.image_path ?? null,
         });
       }
 
@@ -101,7 +107,18 @@ export function QrManager({
       setQrs(updatedQrs);
       setSuccess(`Pushed ${uploaded.length} QR update${uploaded.length > 1 ? "s" : ""} to the live website.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to push QR changes.");
+      let message = err instanceof Error ? err.message : "Failed to push QR changes.";
+      if (uploadedPaths.length > 0) {
+        try {
+          const cleanup = await cleanupUnreferencedQrUploads(uploadedPaths);
+          if (cleanup.retained.length > 0) {
+            message = `${message} (${cleanup.retained.length} upload${cleanup.retained.length > 1 ? "s" : ""} already saved and kept.)`;
+          }
+        } catch {
+          message = `${message} Cleanup verification failed; refresh before retrying.`;
+        }
+      }
+      setError(message);
     } finally {
       setPushing(false);
     }

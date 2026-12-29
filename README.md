@@ -1,36 +1,54 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ISTE · Athena Admin Portal
 
-## Getting Started
+Unified, mobile-friendly admin portal for **ISTE TKMCE** (`istetkmce.in`) and its flagship annual fest **Athena** (`athenatkmce.site`), built with **Next.js 16 (App Router, Turbopack)**, **React 19**, **TypeScript**, **Tailwind CSS v4**, **TanStack Query**, **Zod**, **Nodemailer**, and **Supabase**.
 
-First, run the development server:
+## Features
 
-```bash
+- **Dual-site Events (`/iste/events`, `/athena/events`)** — Multi-image posters/guidelines (auto-compressed client-side to WebP), status tabs (`ongoing`, `latest`, `upcoming`, `past`), coordinators, date/time picker, and registration toggle.
+- **Role-based Access Control (`/admin/team`)** — 22 roles across 11 teams (including `*-head` roles), enforced via `src/proxy.ts`, Server Components, Server Actions, and Supabase RLS. Public sign-up is disabled.
+- **Membership QR Updation (`/admin/qr`)** — Staged `.jpg`/`.jpeg` uploads for `₹300–₹700` tiers with **Push Changes** commit and safe unreferenced-upload cleanup.
+- **Execom Photos Manager (`/admin/execom-photos`)** — Supabase-backed `execom_members` roster with add/delete, official position selector, and staged WebP photo push.
+- **Registrations (`/admin/registrations`)** — Live polling (`30s`) from `membership25-backend-omega` with server-side PII stripping (`name`, `branch`, `year`, `dateTaken`), Architecture years `1–5` (others `1–4`), plus manual Athena event-wise counts.
+- **Team Deadlines & Checklists (`/admin/deadlines`)** — Team-isolated deadlines with progress meter, checklists (with rollback on failure), and Head-scoped assignment.
+- **Finance (`/admin/finance`)** — Placeholder (`To be added`).
+- **Password Reset (`/login`, `/reset-password`)** — Custom Gmail SMTP recovery flow via Nodemailer and `/auth/callback`.
+
+## Local Development
+
+```powershell
+npm install
+copy .env.local.example .env.local
+# Populate required values in .env.local (never commit secrets)
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Verification Commands
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```powershell
+npx tsc --noEmit
+npm run lint
+npm run build
+npm audit --omit=dev
+```
 
-## Learn More
+*(ESLint reports `11` intentional `@next/next/no-img-element` warnings — static logos and dynamic `blob:`/Storage previews avoid extra Next.js image-optimization proxy cost on Vercel free tier.)*
 
-To learn more about Next.js, take a look at the following resources:
+## Environment Variables
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+See `.env.local.example` for placeholder names:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- **Required:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+- **Production password reset:** `NEXT_PUBLIC_SITE_URL` (falls back to `VERCEL_URL` / localhost in dev), `GMAIL_USER`, `GMAIL_APP_PASSWORD`
+- **Optional:** `MEMBERSHIP_API_URL` (validated HTTPS endpoint, defaults to `https://membership25-backend-omega.vercel.app`), `REVALIDATE_SECRET`, `ISTE_REVALIDATE_URL`, `ATHENA_REVALIDATE_URL`
 
-## Deploy on Vercel
+## Database Setup
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Run `supabase/schema.sql` (idempotent) in a Supabase project's **SQL Editor** to create the 5 tables, triggers, helper functions, RLS policies, and storage buckets (`event-posters` public, `portal-data` private).
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Current Limitations
+
+- Public websites (`tkmceiste/iste-tkmce-site`, a Vite 6 SPA, and `athenatkmce.site`) are not yet connected to read from Supabase; `/api/revalidate` webhooks only apply to Next.js ISR frontends.
+- Athena event registrations currently persist in private `portal-data/athena_registrations.json` (single-process mutex).
+- Finance module is a placeholder; no automated test suite or CI/CD pipeline is configured yet.

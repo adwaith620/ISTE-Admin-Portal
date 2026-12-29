@@ -5,7 +5,7 @@ import { CalendarDateInput, formatEventDateTime, parseEventDateTime } from "@/co
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, ImageIcon, PlusIcon, TrashIcon, UploadIcon } from "@/components/icons";
 import { useDeleteEvent, useSaveEvent } from "@/hooks/use-events";
 import { STORAGE_BUCKETS } from "@/lib/constants";
-import { compressPosterToWebP } from "@/lib/image";
+import { compressPosterToWebP, verifyPublicImageAccessible } from "@/lib/image";
 import { eventFormSchema, type EventPoster, type EventRow, type EventStatus } from "@/lib/schemas";
 import { SITE_CONFIG, type SiteKey } from "@/lib/site-config";
 import { createClient } from "@/lib/supabase/client";
@@ -36,13 +36,19 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
 
   const [title, setTitle] = useState(event?.title ?? "");
   const [description, setDescription] = useState(event?.description ?? "");
+  const [slug, setSlug] = useState(event?.slug ?? "");
   const [dateStr, setDateStr] = useState(initialDT.dateStr);
   const [hour, setHour] = useState(initialDT.hour);
   const [minute, setMinute] = useState(initialDT.minute);
   const [period, setPeriod] = useState<"AM" | "PM">(initialDT.period);
   const [venue, setVenue] = useState(event?.venue ?? "");
+  const [regFee, setRegFee] = useState(event?.reg_fee ?? "");
+  const [regDeadline, setRegDeadline] = useState(event?.reg_deadline ?? "");
+  const [isPublished, setIsPublished] = useState<boolean>(event?.is_published ?? true);
+  const [showOnIste, setShowOnIste] = useState<boolean>(event?.show_on_iste ?? false);
+  const [displayOrder, setDisplayOrder] = useState<string>(String(event?.display_order ?? 0));
   const [registrationOpen, setRegistrationOpen] = useState<boolean>(
-    event?.registration_open ?? Boolean(event?.registration_link),
+    event?.registration_open ?? false,
   );
   const [registrationLink, setRegistrationLink] = useState(event?.registration_link ?? "");
   const [coordinators, setCoordinators] = useState<string[]>(() =>
@@ -113,6 +119,13 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
 
           sessionUploadedPathsRef.current.push(newPath);
           const { data: urlData } = supabase.storage.from(STORAGE_BUCKETS.publicMedia).getPublicUrl(newPath);
+          try {
+            await verifyPublicImageAccessible(urlData.publicUrl, "image/webp");
+          } catch (verifyErr) {
+            await supabase.storage.from(STORAGE_BUCKETS.publicMedia).remove([newPath]);
+            sessionUploadedPathsRef.current = sessionUploadedPathsRef.current.filter((p) => p !== newPath);
+            throw verifyErr;
+          }
           return { url: urlData.publicUrl, path: newPath, label: "" } satisfies EventPoster;
         }),
       );
@@ -195,16 +208,23 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
     const formattedDate = formatEventDateTime(dateStr, hour, minute, period);
     const cleanedCoordinators = coordinators.map((c) => c.trim()).filter(Boolean);
 
+    const parsedOrder = Number.parseInt(displayOrder, 10);
     const candidate = {
       id: event?.id,
       site,
       status,
       title,
       description,
-      event_date: formattedDate,
+      slug,
+      event_date: formattedDate || (event?.event_date ?? ""),
       venue,
+      reg_fee: regFee,
+      reg_deadline: regDeadline,
       registration_open: registrationOpen,
-      registration_link: registrationOpen ? registrationLink : "",
+      registration_link: registrationLink,
+      is_published: isPublished,
+      show_on_iste: site === "athena" ? showOnIste : false,
+      display_order: Number.isFinite(parsedOrder) && parsedOrder >= 0 ? parsedOrder : 0,
       program_coordinators: cleanedCoordinators,
       poster_url: primary?.url ?? null,
       poster_path: primary?.path || null,
@@ -551,7 +571,7 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
               </div>
             </div>
 
-            {/* Registration Open / Closed + Optional Link */}
+            {/* Registration Open / Closed + Preserved Link, Fee & Deadline */}
             <div className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/40 p-3 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
@@ -583,21 +603,126 @@ export function EventFormModal({ site, event, defaultStatus, onClose }: EventFor
                 </div>
               </div>
 
-              {registrationOpen && (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="event-link" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                  Registration Link <span className="text-zinc-400 font-normal">(preserved when closed)</span>
+                </label>
+                <input
+                  id="event-link"
+                  type="url"
+                  value={registrationLink}
+                  onChange={(e) => setRegistrationLink(e.target.value)}
+                  placeholder="https://forms.gle/..."
+                  className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="flex flex-col gap-1">
-                  <label htmlFor="event-link" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                    Registration Link <span className="text-zinc-400 font-normal">(optional)</span>
+                  <label htmlFor="event-fee" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    Registration Fee <span className="text-zinc-400 font-normal">(optional)</span>
                   </label>
                   <input
-                    id="event-link"
-                    type="url"
-                    value={registrationLink}
-                    onChange={(e) => setRegistrationLink(e.target.value)}
-                    placeholder="https://iste.campus.edu/register"
+                    id="event-fee"
+                    type="text"
+                    value={regFee}
+                    onChange={(e) => setRegFee(e.target.value)}
+                    placeholder="e.g. Free / ₹50"
                     className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
                   />
                 </div>
-              )}
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="event-deadline" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    Registration Deadline <span className="text-zinc-400 font-normal">(optional)</span>
+                  </label>
+                  <input
+                    id="event-deadline"
+                    type="text"
+                    value={regDeadline}
+                    onChange={(e) => setRegDeadline(e.target.value)}
+                    placeholder="e.g. 10 July 2026"
+                    className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Website Publishing Controls (Phase 3B schema) */}
+            <div className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/40 p-3 flex flex-col gap-3">
+              <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Website Publishing
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="event-slug" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                      URL Slug <span className="text-zinc-400 font-normal">(optional)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSlug(
+                          title
+                            .normalize("NFD")
+                            .replace(/[\u0300-\u036f]/g, "")
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, "-")
+                            .replace(/^-+|-+$/g, ""),
+                        )
+                      }
+                      className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 underline"
+                    >
+                      Auto-fill
+                    </button>
+                  </div>
+                  <input
+                    id="event-slug"
+                    type="text"
+                    value={slug}
+                    onChange={(e) => setSlug(e.target.value.toLowerCase())}
+                    placeholder="e.g. blender-26"
+                    className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="event-order" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    Display Order
+                  </label>
+                  <input
+                    id="event-order"
+                    type="number"
+                    min={0}
+                    max={9999}
+                    value={displayOrder}
+                    onChange={(e) => setDisplayOrder(e.target.value)}
+                    className="w-full h-9 rounded-md bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 text-sm tabular-nums text-zinc-900 dark:text-zinc-100 focus:border-zinc-900 dark:focus:border-zinc-100 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 pt-0.5">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 cursor-pointer min-h-8">
+                  <input
+                    type="checkbox"
+                    checked={isPublished}
+                    onChange={(e) => setIsPublished(e.target.checked)}
+                    className="w-4 h-4 rounded border-zinc-300 accent-zinc-900 dark:accent-zinc-100"
+                  />
+                  <span>Published on public website</span>
+                </label>
+
+                {site === "athena" && (
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 cursor-pointer min-h-8">
+                    <input
+                      type="checkbox"
+                      checked={showOnIste}
+                      onChange={(e) => setShowOnIste(e.target.checked)}
+                      className="w-4 h-4 rounded border-zinc-300 accent-zinc-900 dark:accent-zinc-100"
+                    />
+                    <span>Show on ISTE website</span>
+                  </label>
+                )}
+              </div>
             </div>
           </div>
         </form>

@@ -132,7 +132,7 @@ begin
     execute 'create policy "Reg admins insert athena regs" on public.athena_event_registrations for insert to authenticated with check (public.current_user_role() in (''admin'', ''reg''))';
 
     execute 'drop policy if exists "Reg admins delete athena regs" on public.athena_event_registrations';
-    execute 'create policy "Reg admins delete athena regs" on public.athena_event_registrations for delete to authenticated with check (public.current_user_role() in (''admin'', ''reg''))';
+    execute 'create policy "Reg admins delete athena regs" on public.athena_event_registrations for delete to authenticated using (public.current_user_role() in (''admin'', ''reg''))';
   end if;
 end;
 $$;
